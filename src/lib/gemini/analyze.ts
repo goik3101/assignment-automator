@@ -626,6 +626,9 @@ export async function analyzeAssignment(
     ...(parallelTranscript && noticeText ? { notice_text: noticeText } : {}),
     subject,
     core_task_info: { ...coreRest, ...(beatLine ? { provided_materials: [...(coreRest.provided_materials ?? []), beatLine] } : {}), ...(noticeText ? { notice_text: noticeText } : {}), ...(formBoxes.length >= 2 ? { form_boxes: formBoxes } : {}), requirements: withoutOtherAreaNotes({ requirements: solo.requirements }).requirements, task_elements: solo.elements, ...(solo.writing_guide ? { writing_guide: solo.writing_guide } : {}) },
+    // 분석이 만들 결과물을 하나도 못 찾았으면(강의계획서·무관한 사진처럼 과제 설명이 없는 문서) 빈 선택 화면으로 넘기지 않고 "읽지 못했어요"로 돌려보낸다.
+    // 모델이 insufficient_data를 안 켠 채 빈 목록을 낸 실측: 광주대 강의계획서(2026-11-29). 걸러낸 결과가 비는 경우(수업 중 평가만 있는 안내문)는 건드리지 않는다.
+    insufficient_data: parsed.insufficient_data || (process.env.EMPTY_ANALYSIS !== "off" && task_elements_raw.length === 0),
     insufficient_reason: parsed.insufficient_reason || null,
   };
 }
