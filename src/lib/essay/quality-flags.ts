@@ -38,6 +38,11 @@ export function evidenceSlotsOn(): boolean {
  * **기본 꺼짐**(2026-11-06 도입) — 이 표현이 안 읽혀서 5줄 칸에 신문 기본 범위(900~1500자)가 붙었다. 실측으로 효과가 확인되기 전에는 켜지 않는다.
  * LINE_LENGTH=on으로 켠다.
  */
+/** 쪽·원고지 분량 읽기(손글씨 평가가 아닐 때만). LINE_LENGTH=on이 줄 수 읽기와 함께 켜도 된다. */
+export function pageLengthOn(): boolean {
+  return process.env.PAGE_LENGTH !== "off";
+}
+
 export function lineLengthOn(): boolean {
   return process.env.LINE_LENGTH === "on";
 }

@@ -5,6 +5,7 @@
 import { inferDeliverableForm, isResearchMaterialStep } from "./deliverable.ts";
 import { qualityFixesOn, formRequirementsOn, lineLengthOn, lengthTargetOn, boxLengthOn, tableFormOn } from "./quality-flags.ts";
 import { pageLengthForElement } from "./page-length.ts";
+import { pageLengthOn } from "./quality-flags.ts";
 import { hasSizeLimit, isSceneLikeElement, isSceneListElement, requirementsForElement } from "./form-requirements.ts";
 import { boxLengths, isDrawingBox } from "./box-lines.ts";
 import { isTableForm, tableColumns, tableRowLabels, PER_CELL_MIN, PER_CELL_MAX, DEFAULT_ROWS } from "./table-form.ts";
@@ -288,7 +289,26 @@ const TOTAL_CAP = 3500;
  * 2026-11-27 웹 안내문 4종(영어 UI): 논증 에세이 "서론 10~12줄·본문 3×15줄·결론 8줄"(약 650단어)이 426단어로, 대학 보고서가 270단어로 잘렸다. ENGLISH_PLAN_SCALE=off로 끈다.
  */
 const EN_RATIO = 2.5;
+/** 영어 더블스페이스 한 쪽 ≈ 290단어 ≈ 1,700자(한국어 쪽당 1,000자 기준의 1.7배). */
+const EN_PAGE_RATIO = 1.7;
+
+/**
+ * 안내문이 "2쪽 이상"·"8-12 pages"처럼 **쪽**으로 분량을 정했고 교실에서 손으로 쓰는 평가가 아니면 그 환산 범위가 분량이다(page-length.ts).
+ * 왜(2026-11-29 웹에서 찾은 고교 수행평가 안내문 2종 모두 쪽 분량): 생활과과학 "보고서 2쪽(10포인트) 이상"인데 결과가 1,055자(약 0.5쪽)로 나와 채점 항목 하나를 놓친다.
+ * 예전에는 LINE_LENGTH=on(줄 수 읽기와 한 묶음, 기본 꺼짐)에서만 읽었다. PAGE_LENGTH=off로 끈다.
+ */
+export function pageLengthPlan(el: PlanElement, ctx?: RoleCtx): { min: number; max: number; text: string; unit: "page" | "manuscript" } | null {
+  if (!ctx || !pageLengthOn()) return null;
+  if (handwriteBudget([ctx.guide, ...(ctx.requirements ?? []), el.description, ctx.notice])) return null; // 손으로 쓰는 시간이 상한이다
+  const pg = pageLengthForElement(el, ctx.requirements ?? [], ctx.guide, ctx.labels ?? []);
+  if (!pg) return null;
+  const k = ctx.english && pg.unit === "page" ? EN_PAGE_RATIO : 1;
+  return { min: Math.round(pg.min * k), max: Math.round(pg.max * k), text: pg.text, unit: pg.unit };
+}
+
 export function planLength(el: PlanElement, ctx?: RoleCtx): LengthPlan {
+  const pgPlan = pageLengthPlan(el, ctx);
+  if (pgPlan) return { role: planLengthKo(el, ctx).role, min: pgPlan.min, max: pgPlan.max, basis: `안내문이 정한 분량 "${pgPlan.text}"` };
   const p = planLengthKo(el, ctx);
   if (!ctx?.english || process.env.ENGLISH_PLAN_SCALE === "off") return p;
   return { ...p, min: Math.round(p.min * EN_RATIO), max: Math.round(p.max * EN_RATIO), basis: p.basis + " → 영어는 글자 수가 약 2.5배" };
@@ -392,10 +412,12 @@ export type GuideCtx = {
   elements?: RoleCtx["elements"];
   /** 양식 사진의 빈 칸 크기(analyze의 form_boxes). 있으면 항목별 칸 합계가 이 단계의 목표다(box-pct.ts). */
   formBoxes?: FormBox[];
+  /** 결과물이 영어다(RoleCtx.english). roleCtx가 빠뜨리면 분량 가이드 숫자가 한국어 기준으로 남는다. */
+  english?: boolean;
 };
 
 const roleCtx = (ctx?: GuideCtx): RoleCtx | undefined =>
-  ctx ? { topic: ctx.topic, siblings: ctx.siblings, requirements: ctx.requirements, guide: ctx.guide, labels: ctx.labels, notice: ctx.notice, elements: ctx.elements } : undefined;
+  ctx ? { topic: ctx.topic, siblings: ctx.siblings, requirements: ctx.requirements, guide: ctx.guide, labels: ctx.labels, notice: ctx.notice, elements: ctx.elements, english: ctx.english } : undefined;
 
 /**
  * 안내문이 이 단계의 **양식 칸 줄 수**를 알려 줬는가(box-lines.ts). 알려 줬으면 그 칸이 기준이고,
@@ -435,7 +457,7 @@ export function effectiveTarget(el: GuideElement, ctx?: GuideCtx): number | null
   const box = ctx && boxLengthOn() ? boxLengths(ctx.labels, ctx.guide, ctx.requirements).find((b) => b.label === el.label) : undefined;
   if (box) return Math.round((box.min + box.max) / 2);
   if (!guided(el, ctx)) return null;
-  const pg = lineLengthOn() && ctx ? pageLengthForElement(el, ctx.requirements, ctx.guide, ctx.labels) : null;
+  const pg = pageLengthPlan(el, roleCtx(ctx));
   if (pg) return Math.round((pg.min + pg.max) / 2);
   if (lengthTargetOn()) return narrowTarget(el, roleCtx(ctx)).target;
   const p = planLength(el, roleCtx(ctx));
@@ -453,7 +475,7 @@ export function lengthGuideLines(elements: GuideElement[], ctx?: GuideCtx): stri
     .filter((e) => guided(e, ctx))
     .map((e) => {
       // 안내문이 "A4 1장 이내"·"원고지 5매"처럼 쪽·매로 분량을 정했으면 그 환산 범위가 역할별 기본 범위를 대신한다(page-length.ts).
-      const pg = lineLengthOn() && ctx ? pageLengthForElement(e, ctx.requirements, ctx.guide, ctx.labels) : null;
+      const pg = pageLengthPlan(e, roleCtx(ctx));
       if (pg) return `- "${e.label}" 단계: 공백 포함 ${round50(pg.min)}~${round50(pg.max)}자 안팎(안내문이 정한 분량 "${pg.text}"을 ${pg.unit === "page" ? "A4 한 쪽 약 1,000자" : "원고지 한 매 200자"}로 환산한 값 — 이 범위를 넘지 말고, 다만 필수 항목을 빠뜨릴 만큼 줄이지도 말 것).`;
       if (lengthTargetOn()) {
         const t = narrowTarget(e, roleCtx(ctx));

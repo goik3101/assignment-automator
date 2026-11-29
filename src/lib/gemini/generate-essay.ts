@@ -93,6 +93,7 @@ import { findRefusalSentences, refusalRepairText } from "@/lib/essay/refusal";
 import { blockedStepContent, isPlaceholderStep } from "@/lib/essay/placeholder-step";
 import { itemShareNote } from "@/lib/essay/item-share";
 import { itemBoxPlan } from "@/lib/essay/box-pct";
+import { normalizeBlankInstructions } from "@/lib/essay/blank-instruction";
 import { assignWorks, distinctWorkCount, distinctWorkLine } from "@/lib/essay/distinct-works";
 import { renumberAcrossSections } from "@/lib/essay/section-citations";
 import { countEvidenceItems, evidenceItemsRepairText, evidenceSectionText, evidenceWritingBlock, findSourceSubjectSentences, findUsePlanSentences, sourceSubjectRepairText, evidenceDepthOn, thinEvidenceItems, thinEvidenceRepairText, usePlanRepairText } from "@/lib/essay/evidence-items";
@@ -397,7 +398,8 @@ const PLACEHOLDER_PATTERN = /\[(?!\d+\])[^\]]*\]/g;
 // 대신 대괄호로 감싼 인용 등)은 대괄호만 벗겨내고 내용은 살린다.
 function cleanStrayBrackets(content: string): string {
   // 코드 펜스 안의 리스트 `[ ]`·들여쓰기는 코드의 일부다(2026-11-23 정보) — 펜스 밖만 정리한다.
-  return mapOutsideCodeFences(content, cleanStrayBracketsProse);
+  // 빈칸 뒤 "…에 적는다" 같은 작성 안내는 빈칸이 값인 문장으로 바꾼다(blank-instruction.ts).
+  return mapOutsideCodeFences(content, (prose) => normalizeBlankInstructions(cleanStrayBracketsProse(prose)));
 }
 
 function cleanStrayBracketsProse(content: string): string {
@@ -1466,7 +1468,7 @@ ${bookBlock}${input.presetSubject ? `[다룰 대상 — 이 대상만 조사할 
 - 사실 문장은 사실 자체를 평서문으로 쓴다("1769년 제임스 와트가 증기기관을 개량했다."). "이 글은 ~라고 지적한다", "해당 기사에서 인용되었다", "~라고 보고하고 있다"처럼 출처를 주어로 쓰지 말고, 괄호 속 해석·평가를 덧붙이지 말 것.`
       : ""
   }
-${researchFocusLine(input.coreTaskInfo.provided_materials)}- **검색어는 그 주제를 다루는 자료가 실제로 쓰인 언어로 쓴다.** 한국의 역사·사회·인물·제도·지역을 다루는 과제면 **한국어로 검색**하고 우리나라 기관·교과 자료(국사편찬위원회·국가기록원·우리역사넷·공공 통계 등)를 먼저 찾는다. 영어로 검색하면 한국사 사실이 거의 안 걸리고(실측 2026-11-09: 한국사 신문에서 영어 검색만 해 사실 4개·출처 1개로 끝났다) 학생이 확인하기 어려운 외국 자료가 출처가 된다. 과제를 영어로 써야 하거나 대상이 외국 제품·인물·기관이면 그 언어로 검색한다.
+${researchFocusLine(input.coreTaskInfo.provided_materials)}- **검색어는 그 주제를 다루는 자료가 실제로 쓰인 언어로 쓴다.** 한국의 역사·사회·인물·제도·지역을 다루는 과제면 **한국어로 검색**하고 우리나라 기관·교과 자료(국사편찬위원회·국가기록원·우리역사넷·공공 통계 등)를 먼저 찾는다. 영어로 검색하면 한국사 사실이 거의 안 걸리고(실측 2026-11-09: 한국사 신문에서 영어 검색만 해 사실 4개·출처 1개로 끝났다) 학생이 확인하기 어려운 외국 자료가 출처가 된다. 과제를 영어로 써야 하거나 대상이 외국 제품·인물·기관이면 그 언어로 검색한다.${currentOutputLang() === "en" && process.env.EN_SEARCH_LANG !== "off" ? " **이 결과물은 영어로 제출한다** — 영어 검색어와 영어 자료(해외 공공기관·학술·공식 문서)를 우선하고, 한국어 검색어·한국어 자료는 주제가 한국 고유일 때만 쓴다(영어 화면 사용자가 읽을 수 없는 출처가 된다)." : ""}
 - 같은 사실을 중복하지 말고, 서로 다른 신뢰도 높은 페이지(공식 기관·원문·신뢰 매체 우선)에서 고른다. 위키형·블로그·동영상은 다른 근거가 없을 때만.
 - 기관·포털의 첫 화면 주소(예: https://www.me.go.kr/ , .../main.do)는 근거가 될 수 없다. 그 사실이 실제로 적힌 보도자료·통계표·기사 페이지의 주소를 쓸 것.
 - url은 검색 중 실제로 열어 본 페이지 주소여야 하고, title은 그 페이지 제목이다.${grouped ? " 같은 페이지에서 나온 사실은 한 항목의 facts에 모아 url과 title을 한 번만 쓴다." : ""}

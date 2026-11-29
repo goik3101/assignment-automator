@@ -33,18 +33,31 @@ test("단계가 여럿이면 그 단계를 언급한 문장만, 총량은 단계
   assert.equal(pageLengthForElement({ label: "소감", description: "" }, ["A4 1장 이내로 작성"], "", ["소감"])?.max, 1000);
 });
 
-test("LINE_LENGTH 꺼짐이면 기본 분량 가이드 그대로, 켜지면 쪽 환산 범위가 대신한다", () => {
+test("PAGE_LENGTH=off면 기본 분량 가이드 그대로, 기본(켜짐)은 쪽 환산 범위가 대신한다", () => {
   const els = [{ label: "소감", description: "소감을 쓴다" }];
   const ctx = { requirements: ["A4 1장 이내로 작성한다"], guide: "", labels: ["소감"] };
-  delete process.env.LINE_LENGTH;
-  // 역할 기본값(소감 250~600자)이 LENGTH_TARGET으로 목표 하나(약 450자)로 좁혀졌다.
-  assert.match(lengthGuideLines(els, ctx)[0], /650자|500~800자/); // 소감 기본값이 LENGTH_RAISE로 올라가 숫자가 바뀐다
-  process.env.LINE_LENGTH = "on";
+  process.env.PAGE_LENGTH = "off";
   try {
-    const g = lengthGuideLines(els, ctx)[0];
-    assert.match(g, /600~1000자/);
-    assert.match(g, /A4 1장 이내/);
+    // 역할 기본값(소감 250~600자)이 LENGTH_TARGET으로 목표 하나(약 450자)로 좁혀졌다.
+    assert.match(lengthGuideLines(els, ctx)[0], /650자|500~800자/); // 소감 기본값이 LENGTH_RAISE로 올라가 숫자가 바뀐다
   } finally {
-    delete process.env.LINE_LENGTH;
+    delete process.env.PAGE_LENGTH;
   }
+  const g = lengthGuideLines(els, ctx)[0];
+  assert.match(g, /600~1000자/);
+  assert.match(g, /A4 1장 이내/);
+});
+
+test("글자 크기 '10p'는 쪽이 아니다 · '2쪽(10포인트) 이상'은 괄호가 끼어도 이상으로 읽는다 · 단계 이름의 마지막 낱말로 단계를 찾는다(2026-11-29 웹 수행평가 안내문)", () => {
+  assert.equal(findPageLength("보고서 A4 글자크기 10p"), null);
+  const a = findPageLength("A4 글자크기 10p 1페이지 분량 (pdf로 제출)");
+  assert.deepEqual(a && [a.min, a.max], [800, 1100]);
+  const b = findPageLength("보고서 분량은 2쪽(10포인트) 이상");
+  assert.deepEqual(b && [b.min, b.max], [2000, 2600]);
+  const labels = ["탐구 보고서", "발표 자료(PPT)"];
+  const el = { label: "탐구 보고서", description: "선정한 주제를 탐구하는 보고서." };
+  const p = pageLengthForElement(el, ["보고서 분량은 2쪽(10포인트) 이상", "5분 내외로 발표할 것"], "", labels);
+  assert.deepEqual(p && [p.min, p.max], [2000, 2600]);
+  const other = pageLengthForElement({ label: "발표 자료(PPT)", description: "발표 자료." }, ["보고서 분량은 2쪽(10포인트) 이상"], "", labels);
+  assert.equal(other, null);
 });

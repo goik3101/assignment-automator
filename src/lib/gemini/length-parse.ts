@@ -9,7 +9,21 @@ export interface ParsedLength {
 const CHARS_PER_MINUTE = { min: 270, max: 330 };
 const WORDS_PER_MINUTE = { min: 100, max: 130 };
 
+/**
+ * 천 단위 쉼표 숫자("4,000 words"·"1,500자 이내")를 한 수로 읽는다. 읽지 못하면 "000 words"(=0)·"500자"로 갈라졌다
+ * (2026-11-29 IB Extended Essay "최대 4,000 words" → 분량 0~0이라 모델이 "분량이 0이라 쓸 수 없다"는 말을 결과물로 냈다). 0~0 범위는 분량 지시가 아니다.
+ */
 export function parseLengthConstraint(text: string, opts?: { english?: boolean; minutesAllowed?: boolean }): ParsedLength | null {
+  // "최대 4,000 words"·"at most 4,000 words"는 상한만, "최소 N"·"at least N"은 하한만이다(±10% 범위로 읽으면 상한을 넘겨 쓴다).
+  const norm = (text ?? "")
+    .replace(/(\d),(?=\d{3}(?!\d))/g, "$1")
+    .replace(/(?:최대|up to|at most|maximum(?: of)?|no more than|not (?:to )?exceed(?:ing)?)\s*(\d+)\s*(words?|단어|자)/gi, "$1 $2 이내")
+    .replace(/(?:최소|at least|minimum(?: of)?)\s*(\d+)\s*(words?|단어|자)/gi, "$1 $2 이상");
+  const r = parseLengthRaw(norm, opts);
+  return r && r.min <= 0 && r.max <= 0 ? null : r;
+}
+
+function parseLengthRaw(text: string, opts?: { english?: boolean; minutesAllowed?: boolean }): ParsedLength | null {
   const t = text.trim();
   if (!t) return null;
 

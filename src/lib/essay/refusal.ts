@@ -21,6 +21,12 @@ const REFUSE =
 const ADDRESSES_USER =
   /(?:보내|알려|올려|첨부해|제공해|입력해)\s*주(?:시면|시고|시기|세요|십시오)|드릴\s*수\s*있(?:습니다|다)|해\s*드리(?:겠|겠습니다|면)|도와\s*드리/;
 /**
+ * 영어 결과물에서 AI가 사용자에게 말을 거는 문장("Please provide a positive word limit so I can prepare the essay.", 2026-11-29 IB EE).
+ * 한국어 판과 달리 1인칭 에세이("I can't imagine")를 건드리지 않게 요청·충돌 표현만 좁게 본다.
+ */
+const ADDRESSES_USER_EN =
+  /\bplease\s+(?:provide|specify|clarify|confirm|let me know|share|send)\b|\bas an ai\b|\bthe\s+requirements?\s+(?:conflict|contradict)|\bso\s+(?:that\s+)?I\s+can\s+(?:prepare|write|complete|proceed)\b/i;
+/**
  * 자료가 없다는 서술. 단독으로는 거절이 아니다(연구 한계를 적는 문장일 수 있다).
  *
  * "원문이 없"처럼 **낱말이 바로 붙은 꼴만** 보다가 놓쳤다(실측 2026-11-09):
@@ -54,7 +60,7 @@ export function findRefusalSentences(content: string): string[] {
   const SELF = /만들어\s*내지\s*않|지어내지\s*않|꾸미지\s*않/;
   return sentences(content).filter((s) => {
     if (/\[\d+\]/.test(s)) return false; // 각주가 달린 문장은 조사로 확인한 사실이다
-    if (ADDRESSES_USER.test(s)) return true; // 학생에게 말을 거는 문장은 그 자체로 제출 글에 있을 수 없다
+    if (ADDRESSES_USER.test(s) || ADDRESSES_USER_EN.test(s)) return true; // 학생에게 말을 거는 문장은 그 자체로 제출 글에 있을 수 없다
     if (SELF.test(s)) return true;
     const lacks = NO_MATERIAL.test(s) || UNMET.test(s);
     if (!lacks) return false;

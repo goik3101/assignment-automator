@@ -66,3 +66,10 @@ test("학생에게 말을 거는 문장은 그 자체로 거절문으로 본다 
   assert.equal(findRefusalSentences("정부는 기초연금을 소득 하위 70%에게 지급한다.").length, 0);
   assert.equal(findRefusalSentences("학생은 선정한 기사를 출력해 붙인다.").length, 0);
 });
+
+test("영어로 사용자에게 말을 거는 문장은 거절문이다 — 1인칭 에세이 문장은 건드리지 않는다(2026-11-29 IB EE)", () => {
+  assert.equal(findRefusalSentences("The requirements conflict: this stage must contain a complete essay and a table, but its word limit is zero. Please provide a positive word limit so I can prepare the essay.").length >= 1, true);
+  assert.equal(findRefusalSentences("Please provide the requested information.").length, 1);
+  assert.equal(findRefusalSentences("I can't imagine a world where Atticus would give up on justice.").length, 0);
+  assert.equal(findRefusalSentences("The author asks readers to please consider the cost of silence.").length, 0);
+});

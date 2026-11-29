@@ -224,3 +224,25 @@ test("영어 결과물은 역할별 기본 분량을 2.5배로 키운다 — 한
     delete process.env.ENGLISH_PLAN_SCALE;
   }
 });
+
+test("쪽 분량: 타자로 쓰는 안내문이 '2쪽 이상'이면 그 환산이 분량이다 — 손글씨 평가·PAGE_LENGTH=off면 예전대로, 영어는 쪽당 1.7배(2026-11-29)", () => {
+  const els = [
+    { label: "탐구 보고서", description: "선정한 주제를 탐구하는 보고서." },
+    { label: "발표 자료(PPT)", description: "발표 자료." },
+  ];
+  const ctx = { requirements: ["보고서 분량은 2쪽(10포인트) 이상"], guide: "", labels: els.map((e) => e.label), elements: els.map((e) => ({ ...e, type: "text_submission" })) };
+  const p = planLength(els[0], ctx);
+  assert.deepEqual([p.min, p.max], [2000, 2600]);
+  assert.match(p.basis, /2쪽/);
+  assert.equal(effectiveTarget(els[0], ctx), 2300);
+  assert.deepEqual([planLength(els[0], { ...ctx, english: true }).min, planLength(els[0], { ...ctx, english: true }).max], [3400, 4420]);
+  // 교실에서 손으로 쓰는 평가면 시간이 상한이다
+  const hand = { ...ctx, notice: "수행평가는 수업 시간 45분 내에 작성한다. 시험 대형으로 착석." };
+  assert.notEqual(planLength(els[0], hand).max, 2600);
+  process.env.PAGE_LENGTH = "off";
+  try {
+    assert.notEqual(planLength(els[0], ctx).max, 2600);
+  } finally {
+    delete process.env.PAGE_LENGTH;
+  }
+});

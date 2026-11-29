@@ -80,3 +80,11 @@ test("'각 단계를 합해 전체 1500자'는 글마다가 아니라 합계다 
   const out = distributeSharedLength(els, ["각 단계의 글을 합쳐 전체 공백 포함 1500자 내외로 작성한다."]);
   assert.deepEqual(out.map((e) => e.target_length?.max), [550, 550, 550]);
 });
+
+test("천 단위 쉼표 숫자는 한 수로 읽고, 0~0 범위는 분량 지시가 아니다(2026-11-29 IB EE '최대 4,000 words'가 0~0이 됐다)", () => {
+  assert.deepEqual(parseLengthConstraint("최대 4,000 words"), { min: 0, max: 4000, unit: "words" });
+  assert.deepEqual(parseLengthConstraint("1,500자 이내"), { min: 0, max: 1500 });
+  assert.deepEqual(parseLengthConstraint("2,000~3,000자")?.max, 3000);
+  assert.deepEqual(parseLengthConstraint("1500자 이내"), { min: 0, max: 1500 });
+  assert.equal(parseLengthConstraint("0 words"), null);
+});

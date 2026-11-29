@@ -5,6 +5,7 @@ import { recoverFormFields } from "@/lib/essay/notice-form";
 import { recoverBeatTable, rhythmOn } from "@/lib/essay/rhythm-check";
 import { noticeFormOn } from "@/lib/essay/quality-flags";
 import { parseLengthConstraint, distributeSharedLength } from "./length-parse";
+import { mergeAnalysisText } from "./analysis-union";
 import { withoutOtherAreaNotes, dropInterrogativeItems, dropRepeatedSiblingItems, foldSkeletonItems, soloDefault, dropNonSubmissionActivities, dropNote, ensureQuestionSteps, ensureSomeTextStep, fallbackSubject, forceTextSubmissionIfNoExternalHint, textWhenBoxesToFill } from "./analysis-normalize";
 import { splitAnalysisItems } from "./analysis-items";
 import { reconcileItemLabels } from "@/lib/essay/item-reconcile";
@@ -194,6 +195,7 @@ export const ANALYZE_SCHEMA: Schema = {
             "(1) 학생이 채울 양식의 칸 구성 — 단계(요소)마다 칸 이름·순서·개수" + LINE_COUNT_NOTE + "(예: '최종 글: Product / Purposes / Features(Benefits) / Limits / Suggestions 칸', '6칸, 칸마다 그림 + 아래 「들어갈 말」 한 줄', '인터뷰: 질문1·답변1·질문2·답변2'). " +
             "(2) 예시 답안(파란 글씨 등 이미 채워진 견본)이 있으면 단계마다 그 형식과 대략 분량(칸마다 몇 문장, 전체 몇 자·몇 단어) — 예시의 소재·이름은 쓰지 말고 '예시 내용은 베끼지 말 것'이라고 적을 것. " +
             "(3) 채점 기준의 내용·형식 기준(예: '기사는 누가·언제·어디서·무엇을·어떻게·왜가 드러나게', '인터뷰는 1945~1948년 주요 사건을 소재로', '만평 또는 광고 중 하나', '수동태·It~that 강조·관계대명사를 쓰고 밑줄'). " +
+            "(4) 글의 구성(서론·본론·결론 등)이 **부분마다 쓸 내용과 함께** 적혀 있으면 그 내용을 줄이지 말고 부분별로 옮길 것(예: '서론: 비평 대상 소개 / 본론: 관점·장단점을 근거와 함께 / 결론: 요약·평가·의미'). " +
             "사진 준비 방법·AI 사용 주의·배점·날짜·감점·준비물 같은 행정 정보는 쓰지 말 것. 해당 내용이 없으면 빈 문자열.",
         },
       },
@@ -454,6 +456,13 @@ export async function analyzeAssignment(
             return [] as FormBox[];
           })
       : Promise.resolve([] as FormBox[]);
+  // 같은 사진을 한 번 더 **동시에** 분석해 요구사항·작성 기준의 흘린 세부를 합친다(analysis-union.ts, 시간 추가 없음). ANALYSIS_UNION=on일 때만(기본 꺼짐).
+  const secondText: Promise<string | null> =
+    process.env.ANALYSIS_UNION === "on"
+      ? runAnalyze()
+          .then((r) => r.text ?? null)
+          .catch(() => null)
+      : Promise.resolve(null);
   let response = await runAnalyze();
   // 실측(같은 안내문 4회 분석 중 1회): 항목 나열이 통째로 8~9개의 별개 "단계"로 쪼개지는 오분석. 이런 모양(5개 이상, 항목 나열 없음)이면 한 번만 다시 분석하고 단계가 더 적은 쪽을 쓴다.
   try {
@@ -469,7 +478,11 @@ export async function analyzeAssignment(
     // 재분석은 보조 수단 — 실패해도 첫 결과를 그대로 쓴다
   }
 
-  const raw = response.text;
+  const unioned = mergeAnalysisText(response.text ?? "", await secondText);
+  if (unioned.added.requirements + unioned.added.guide > 0) {
+    console.log(`[analyzeAssignment] 두 번째 분석에서 요구사항 ${unioned.added.requirements}개·작성 기준 ${unioned.added.guide}문장을 더함`);
+  }
+  const raw = unioned.text || response.text;
   // 어느 모델이 안내문을 읽었는지 남긴다 — 운영에서 OPENAI_MODEL_ANALYZE가 빠지면 lite(gpt-5-mini)로 조용히 내려가고,
   // 그러면 안내문 조건을 5개 중 3개만 읽는다(2026-10-31에 기각한 실험). 그런데 그걸 확인할 길이 로그에 없었다.
   console.log(`[analyzeAssignment] model=${response.provider}/${response.model}`);
