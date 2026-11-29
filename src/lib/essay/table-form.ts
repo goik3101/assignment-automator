@@ -80,6 +80,9 @@ export function tableColumns(el: TableElement, guide?: string): string[] {
   if (folded) return folded.columns;
   const cols = items.filter((i) => !TOTAL_ROW.test(i.replace(/\s/g, "")));
   if (cols.length >= 2) return cols;
+  // 항목이 비었는데 작성 기준에 "표 칸: <표 이름> — 열 A / B / C"가 있으면 그 열(분석이 열을 항목 대신 이 문장에 적은 경우, 2026-11-29 정보-02 8회 중 3회).
+  const grp = tableGroups(guide).find((g) => mentionsLabel(el.label, g.name) || mentionsLabel(g.name, el.label));
+  if (grp) return grp.columns;
   for (const s of splitSentences(guide ?? "")) {
     if (!mentionsLabel(el.label, s)) continue;
     const quoted = s.match(/[‘'"“]([^’'"”]{2,60})[’'"”]/g) ?? [];
@@ -164,6 +167,62 @@ export function tableFormBlock(specs: TableSpec[]): string {
     })
     .join("\n\n");
   return `\n【표 양식 칸 — 반드시 지킬 것】\n${body}\n표 바깥에 같은 내용을 다시 산문으로 적지 말 것. 학생은 이 표를 종이 양식에 그대로 옮겨 적는다.\n`;
+}
+
+/**
+ * 한 단계(활동지) **안의** 표 — 줄글 칸과 표가 섞인 양식. 분석이 writing_guide에 "표 칸: <단계> — <표 이름>: 열 A / B / C"로 적고 표 이름만 필수 항목에 둔다.
+ * 왜(2026-11-29 경기도교육청 공개 수행평가 활동지 2종): 활동지의 "자료 정리표(번호·자료 제목·자료 유형·핵심 요약)"가 열 이름 소제목들의 산문으로 나왔다
+ * ("자료 번호"가 소제목이 되고 3~5문장 요약 칸이 사라짐). 단계 전체가 표일 때만 읽던 table-form이 섞인 단계를 못 봤다. TABLE_GROUP=off로 끈다.
+ */
+export interface TableGroup {
+  name: string;
+  columns: string[];
+}
+
+const GROUP_MARK = /표\s*칸\s*[:：]/g;
+
+export function tableGroups(guide?: string): TableGroup[] {
+  if (process.env.TABLE_GROUP === "off" || !guide) return [];
+  const out: TableGroup[] = [];
+  const marks = [...guide.matchAll(GROUP_MARK)];
+  marks.forEach((m, i) => {
+    const start = (m.index ?? 0) + m[0].length;
+    const end = marks[i + 1]?.index ?? guide.length;
+    // 문장 끝(마침표 뒤 공백)에서 끊는다. "(기사/영상/문헌/통계 등)"처럼 괄호 안의 점·슬래시는 열을 가르지 않는다.
+    const seg = guide.slice(start, end).split(/(?<=[.。])\s/)[0].replace(/[.。]\s*$/, "").trim();
+    const colon = seg.search(/[:：]/);
+    let head: string;
+    let cols: string;
+    if (colon >= 0) {
+      head = seg.slice(0, colon);
+      cols = seg.slice(colon + 1);
+    } else {
+      const dash = seg.search(/\s[—–-]\s/);
+      if (dash < 0) return;
+      head = seg.slice(0, dash);
+      cols = seg.slice(dash).replace(/^\s*[—–-]\s*/, "");
+    }
+    const name = head.split(/\s[—–-]\s/).at(-1)!.replace(/[‘’'"“”]/g, "").trim();
+    const columns = cols
+      .split(/\s\/\s/)
+      .map((c) => c.replace(/[‘’'"“”]/g, "").trim())
+      .filter((c) => c.length >= 1);
+    if (name.length >= 2 && columns.length >= 2 && columns.length <= 10) out.push({ name, columns });
+  });
+  return out;
+}
+
+/** 단계 전체가 표인 칸(whole-step)과 같은 표는 그쪽 블록이 이미 말하므로 뺀다. */
+export function groupsOutsideTables(groups: TableGroup[], tables: { label: string }[]): TableGroup[] {
+  return groups.filter((g) => !tables.some((t) => mentionsLabel(t.label, g.name) || mentionsLabel(g.name, t.label)));
+}
+
+export function tableGroupBlock(groups: TableGroup[]): string {
+  if (groups.length === 0) return "";
+  const body = groups
+    .map((g) => `- "${g.name}" 항목은 **표**다: "### ${g.name}" 소제목 아래에 머리줄이 ${g.columns.join(" | ")}인 마크다운 표 한 개로 쓴다(열 이름을 소제목으로 쪼개지 말 것). 줄 수는 안내문 양식의 줄 수(안 보이면 3줄), 한 칸은 한두 문장이고 "핵심 요약(3~5문장)"처럼 문장 수가 적힌 열은 그 수를 지킨다.`)
+    .join("\n");
+  return `\n【활동지 안의 표 — 반드시 지킬 것】\n${body}\n표 바깥에 같은 내용을 산문으로 되풀이하지 말 것.\n`;
 }
 
 /** 단계별 호출에 붙일 한 줄(그 단계가 표일 때만). */

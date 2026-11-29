@@ -105,6 +105,7 @@ docs/               planning.md(기획 근거)·essay-pipeline-notes.md·current
 - **실험 규칙**: 실측으로 효과가 확인된 변경만 적용, 환경변수 스위치 등으로 되돌릴 수 있게, 효과 없으면 되돌린다. 기각한 실험은 `docs/current-goals.md`·PROGRESS.md에서 확인하고 반복하지 않는다. 추측을 사실처럼 말하지 말고 측정값에는 표본 수를 적는다. 점수판은 글 내용만 재므로 시간·거짓 경고·화면 결함은 `screen-dump`·`screen-lint`·`plan-vs-actual`로 같이 본다.
 - **측정이 실제 학생 다양성에 영향을 주면 안 된다**: 측정 스크립트는 `generateEssay()`를 직접 부르고(`selection: { history: [] }`) 서버 경로(`identifyCluster`→`task_embeddings` 저장→`buildAvoidanceInstruction`)를 **타지 않는다.** 겹침방지 점검은 DB에 쓰지 않는 `diversity-check.ts`·`cluster-readonly-check.ts`(전후 행 수 비교)로만. 테스트 스크립트는 `SOURCE_STATS_LOG=off`.
 - 새 안내문이 들어오면 먼저 `scripts/measure/notice-loss.ts`(analyze 1회씩)로 분석이 흘린 칸·수치·행정 유입을 본다.
+- **분석 프롬프트·스키마·분석 뒤 보정을 바꾸면 먼저 `scripts/measure/analysis-invariants.ts`(8종×3회 ≈ $0.17)를 돌린다**(분석 결과는 파일 30여 개가 읽는 공용 자료라 문장 하나가 무관한 안내문을 깬다 — 2026-11-29 정보-02 0/8→3/8). 푸시 전 `npm run check`(단위 테스트, 배포 때는 Vercel 빌드가 같은 것을 돌려 실패하면 배포를 막는다).
 
 ### 환경변수 스위치 (기본 상태 → 되돌리는 값)
 | 스위치 | 역할 |
@@ -139,6 +140,8 @@ docs/               planning.md(기획 근거)·essay-pipeline-notes.md·current
 | `VERB_PAIR=off` / `CANDIDATE_STEP=off`(11-27, 기본 켜짐) | "해결·보완할 수 있는 방법"의 "·"를 나열로 쪼개지 않음(가정-01 라벨 "어려움을 해결:"이 학생 글에 찍힘) / 안내문이 "후보 N개 선정" 단계를 요구하면 자동 선정된 대상도 그 단계에서는 후보 여럿 중 하나로(과학-06). 가정-01 "명칭으로 작성" 칸을 이름 한 줄로 두는 것은 `ITEM_SHARE_NOTE`에 묶임 |
 | `ENGLISH_PLAN_SCALE=off` / `LENGTH_EACH=off`(11-27, 기본 켜짐) | 영어 결과물의 역할별 기본 글자 수를 한국어 기준 2.5배로(영어 에세이가 한국어 상한에 갇힘) / "각 에세이는 800-1000 words"를 전체 분량으로 보고 단계 수로 나누지 않음 |
 | `PAGE_LENGTH=off` / `BLANK_INSTRUCTIONS=off` / `EN_SEARCH_LANG=off`(11-29, 기본 켜짐) | 타자로 쓰는 안내문(손글씨 시간 상한 없음)의 "2쪽 이상"·"8-12 pages"를 분량으로(쪽당 한국어 1,000자·영어 1,700자, 글자 크기 "10p"는 쪽이 아님) / "…은 [직접 작성: x]에 적는다" 같은 작성 안내 문장을 빈칸이 값인 문장으로 / 영어 화면일 때 조사를 영어 검색어·자료로 |
+| `SKIP_CI_CHECK=1`(Vercel 환경변수, 비상구) | 배포 앞 단위 테스트 관문(`scripts/ci-check.mjs`, `vercel.json` buildCommand)을 건너뜀. Node가 22.18 미만이면 자동으로 건너뛰고 로그에 경고 |
+| `TABLE_GROUP=off` / `FURTHER_READING=legacy`(11-29, 기본 켜짐) | 활동지 안의 표를 열 이름 소제목으로 풀지 않고 분석이 "표 칸: <표 이름> — 열 A / B / C"로 적으면 마크다운 표로(분석 프롬프트 두 문장 + `essay/table-form.ts tableGroups`; 항목이 빈 단계 전체 표는 그 열로) / "추가 독서·독서 자료"를 책 과제로 읽지 않음(영어 "wider reading"이 한국 책 후보를 돌렸다) |
 | `EMPTY_ANALYSIS=off`(11-29, 기본 켜짐) | 분석이 결과물을 하나도 못 찾았으면(강의계획서·무관한 사진) `insufficient_data`로 돌려 "안내문에서 충분한 정보를 읽지 못했어요"를 보이고 빈 선택 화면으로 넘기지 않음(걸러낸 결과가 비는 경우는 제외) |
 | `ANALYSIS_UNION=on`(11-29, **기본 꺼짐**) | 같은 사진을 동시에 두 번 분석해 요구사항 문장만 합집합(최대 4개). 재현율 +0.10~0.19(부풀려진 값)지만 되풀이 문장이 규칙 입력(`selectionCount` 등)을 바꿀 수 있고 진짜 새 조건 대부분이 시험 운영 조건이라 켜지 않음. 근거·다시 볼 조건 notes 맨 아래 |
 | `FORM_BOXES=off`(11-27, 기본 켜짐) | 양식 사진의 빈 칸 크기(높이 %·안내 뜻)를 전용 질문 1건(분석과 동시)으로 읽어 `core_task_info.form_boxes`에 두고, 생성에서 항목(칸)마다 글자 수·칸 안내를 프롬프트에 말하고 그 단계 총량 목표를 칸 합계로 한다(`essay/box-pct.ts`). 양식이 아닌 안내문은 빈 목록. 사진 대조에서 분석 한 호출의 칸 줄 수가 큰 칸을 줄여 읽던 것을 풂 |

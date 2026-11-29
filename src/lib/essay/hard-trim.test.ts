@@ -52,3 +52,16 @@ test("항목 소제목이 여럿인 글도 문장 단위로 줄이고 항목은 
   // 상한 이내면 그대로
   assert.equal(trimItemSentences(c, before + 10).removed, 0);
 });
+
+test("영어 머리글자·약어에서 문장을 끊지 않는다 — 'J. Arch Getty'가 'J.'로 잘리지 않는다(2026-11-29)", async () => {
+  const { trimItemSentences } = await import("./hard-trim.ts");
+  const body = [
+    "The main works are Robert Conquest’s *The Great Terror*, J. Arch Getty’s *Origins of the Great Purges*, and Sheila Fitzpatrick’s *Everyday Stalinism*, each chosen for a different emphasis.",
+    "Dr. Smith argues otherwise in a separate study of the period and its sources.",
+    "A third sentence follows here with more detail about method and evidence used.",
+    "A fourth sentence closes the paragraph with a short summary of the whole argument.",
+  ].join(" ");
+  const r = trimItemSentences(`### Resources\n${body}\n\n### Notes\nShort note here that stays as it is.`, 260);
+  assert.equal(/\bJ\.\s*$/m.test(r.content), false);
+  assert.equal(r.content.includes("J. Arch Getty"), true);
+});

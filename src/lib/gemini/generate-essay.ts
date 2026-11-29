@@ -98,7 +98,7 @@ import { assignWorks, distinctWorkCount, distinctWorkLine } from "@/lib/essay/di
 import { renumberAcrossSections } from "@/lib/essay/section-citations";
 import { countEvidenceItems, evidenceItemsRepairText, evidenceSectionText, evidenceWritingBlock, findSourceSubjectSentences, findUsePlanSentences, sourceSubjectRepairText, evidenceDepthOn, thinEvidenceItems, thinEvidenceRepairText, usePlanRepairText } from "@/lib/essay/evidence-items";
 import { allCompoundItemsByStep, compoundItemBlock, compoundRepairText, missingParts, sectionTextFor } from "@/lib/essay/compound-items";
-import { tableSpecs, tableFormBlock, tableStepLine, tableFormRepairText } from "@/lib/essay/table-form";
+import { tableSpecs, tableFormBlock, tableGroups, tableGroupBlock, groupsOutsideTables, tableStepLine, tableFormRepairText } from "@/lib/essay/table-form";
 import { stripAdminLeak, isScoringStep } from "@/lib/essay/admin-leak";
 import { leanWritePrompt } from "@/lib/essay/lean-write";
 import { isInterviewStep, reportLikeAnswers, interviewVoiceRepairText, interviewVoiceOn } from "@/lib/essay/interview-voice";
@@ -881,7 +881,7 @@ ${input.previousOutputText}
   // 양식이 **표**인 칸은 열 이름을 소제목으로 풀어 쓰면 안 된다(table-form.ts). 실측 2026-11-11:
   // 수학 "분석적 채점 기준표"가 "### 문항 번호 / ### 평가 요소 …" 소제목 다섯 개로, 사회 "사례 분석표"가
   // 소제목 열 개의 산문 3,000자로 나왔다 — 학생이 종이 표에 옮길 수 없다.
-  const tableBlock = tableFormBlock(tables);
+  const tableBlock = tableFormBlock(tables) + tableGroupBlock(groupsOutsideTables(tableGroups(input.coreTaskInfo.writing_guide), tables));
   const dataTableBlock = qualityFixesOn()
     ? dataTableInstruction(elements.filter((el) => needsDataTable(el, input.coreTaskInfo.requirements, input.coreTaskInfo.writing_guide, elements.length === 1, elements)).map((el) => el.label))
     : "";

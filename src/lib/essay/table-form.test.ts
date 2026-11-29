@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isTableForm, labelIsTable, tableColumns, tableRowLabels, wantsTotalRow, tableSpecs, tableFormBlock, tableStepLine } from "./table-form.ts";
+import { isTableForm, labelIsTable, tableColumns, tableRowLabels, wantsTotalRow, tableSpecs, tableFormBlock, tableStepLine, tableGroups, tableGroupBlock, groupsOutsideTables } from "./table-form.ts";
 
 // 2026-11-11 수학 안내문(실제 분석 결과 그대로)
 const MATH_GUIDE =
@@ -99,4 +99,34 @@ test("날짜 칸이 있는 행동기록은 표 양식이다", () => {
   const el = { label: "행동기록", description: "과제 공지 확인부터 최종 제출까지 모든 활동을 행동일지처럼 기록한다.", required_items: ["날짜(또는 시간)", "활동 내용", "구체적 실행(질문/탐색/활용)", "느낀 점/깨달음"] };
   assert.equal(isTableForm(el as never, "행동기록은 항목으로 시간 흐름에 맞춰 적는다."), true);
   assert.equal(isTableForm({ ...el, required_items: ["활동 내용", "느낀 점"] } as never, ""), false);
+});
+
+test("활동지 안의 표: 분석이 적은 '표 칸:' 문장의 세 가지 꼴에서 표 이름과 열을 읽는다(2026-11-29 경기도교육청 수행평가 활동지)", () => {
+  const A = "양식은 둘로 나뉜다. 표 칸: 자료 정리표 — 번호 / 자료 제목 또는 링크 / 자료 유형(기사/영상/문헌/통계 등) / 핵심 요약(3~5문장). 예시는 형식만 본다.";
+  const B = "표 칸: 과제 2 — 핵심 내용 묶기 표: 자료 번호 / 묶기 / 핵심 내용 / 이 내용이 중요한 이유는? 과제 3 표 칸: ‘매체 자료 구성 표’ — 구성 단계 / 내용 예시 / 담당자";
+  assert.deepEqual(tableGroups(A), [{ name: "자료 정리표", columns: ["번호", "자료 제목 또는 링크", "자료 유형(기사/영상/문헌/통계 등)", "핵심 요약(3~5문장)"] }]);
+  const g = tableGroups(B);
+  assert.equal(g.length, 2);
+  assert.equal(g[0].name, "핵심 내용 묶기 표");
+  assert.deepEqual(g[0].columns.slice(0, 3), ["자료 번호", "묶기", "핵심 내용"]);
+  assert.equal(g[1].name, "매체 자료 구성 표");
+  assert.deepEqual(tableGroups("표 형태로 정리한다."), []);
+  assert.deepEqual(tableGroups(undefined), []);
+  assert.match(tableGroupBlock(tableGroups(A)), /### 자료 정리표[\s\S]*머리줄이 번호 \| 자료 제목 또는 링크/);
+  process.env.TABLE_GROUP = "off";
+  try {
+    assert.deepEqual(tableGroups(A), []);
+  } finally {
+    delete process.env.TABLE_GROUP;
+  }
+});
+
+test("항목이 비어도 '표 칸:' 문장의 열로 단계 전체 표를 만든다 · 같은 표를 활동지 표 블록이 되풀이하지 않는다(2026-11-29 정보-02 8회 중 3회)", () => {
+  const guide = "행동기록은 시간 순서로 적는다. 표 칸: 행동기록 — 날짜(또는 시간) / 활동 내용 / 구체적 실행 / 느낀 점.";
+  const el = { label: "행동기록", description: "과제 전 과정을 시간 순으로 정리한다.", required_items: [] };
+  assert.deepEqual(tableColumns(el, guide), ["날짜(또는 시간)", "활동 내용", "구체적 실행", "느낀 점"]);
+  const specs = tableSpecs([el], guide, []);
+  assert.equal(specs.length, 1);
+  assert.equal(groupsOutsideTables(tableGroups(guide), specs).length, 0);
+  assert.equal(groupsOutsideTables(tableGroups("표 칸: 자료 정리표 — 번호 / 자료 제목"), specs).length, 1);
 });
