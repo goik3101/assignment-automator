@@ -77,7 +77,7 @@ src/lib/essay/      완성 원고 품질 규칙(순수 함수, alias import 없�
 src/lib/selection/  대상 자동 선정(selection-need 판정·score·subject-selection·student-topic)   src/lib/questions/  제작 전 질문(questions-pure 규칙·next-question 호출)
 src/lib/clusters/   과제 임베딩 클러스터·쏠림 억제·결과물 임베딩 저장   src/lib/verification/ links/ research/  출처·구절·링크 검증과 조사
 src/lib/study/ tutor/ learning/   공부 도구·AI 채팅·AI 튜터·학습 모드   src/lib/admin/ usage/ auth/ turnstile/ supabase/ histories/  관리자·접근 제한·인증·DB 클라이언트·저장
-src/types/task.ts   도메인 타입      supabase/migrations/  0001~0023(Supabase 대시보드 SQL Editor에서 직접 실행, 적용 여부는 대시보드 확인)
+src/types/task.ts   도메인 타입      supabase/migrations/  0001~0024(Supabase 대시보드 SQL Editor에서 직접 실행, 적용 여부는 대시보드 확인)
 docs/               planning.md(기획 근거)·essay-pipeline-notes.md·current-goals.md·archive/   scripts/measure/  측정·감사 도구(실제 안내문 사진은 `수행평가 안내문/`, gitignore)
 ```
 
@@ -105,6 +105,7 @@ docs/               planning.md(기획 근거)·essay-pipeline-notes.md·current
 - **실험 규칙**: 실측으로 효과가 확인된 변경만 적용, 환경변수 스위치 등으로 되돌릴 수 있게, 효과 없으면 되돌린다. 기각한 실험은 `docs/current-goals.md`·PROGRESS.md에서 확인하고 반복하지 않는다. 추측을 사실처럼 말하지 말고 측정값에는 표본 수를 적는다. 점수판은 글 내용만 재므로 시간·거짓 경고·화면 결함은 `screen-dump`·`screen-lint`·`plan-vs-actual`로 같이 본다.
 - **측정이 실제 학생 다양성에 영향을 주면 안 된다**: 측정 스크립트는 `generateEssay()`를 직접 부르고(`selection: { history: [] }`) 서버 경로(`identifyCluster`→`task_embeddings` 저장→`buildAvoidanceInstruction`)를 **타지 않는다.** 겹침방지 점검은 DB에 쓰지 않는 `diversity-check.ts`·`cluster-readonly-check.ts`(전후 행 수 비교)로만. 테스트 스크립트는 `SOURCE_STATS_LOG=off`.
 - 새 안내문이 들어오면 먼저 `scripts/measure/notice-loss.ts`(analyze 1회씩)로 분석이 흘린 칸·수치·행정 유입을 본다.
+- **분석 프롬프트·스키마·분석 뒤 보정을 바꾸면 먼저 `scripts/measure/analysis-invariants.ts`(8종×3회 ≈ $0.17)를 돌린다**(분석 결과는 파일 30여 개가 읽는 공용 자료라 문장 하나가 무관한 안내문을 깬다 — 2026-11-29 정보-02 0/8→3/8). 푸시 전 `npm run check`(단위 테스트, 배포 때는 Vercel 빌드가 같은 것을 돌려 실패하면 배포를 막는다).
 
 ### 환경변수 스위치 (기본 상태 → 되돌리는 값)
 | 스위치 | 역할 |
@@ -130,6 +131,25 @@ docs/               planning.md(기획 근거)·essay-pipeline-notes.md·current
 | `SIBLING_BANNER=off`(11-21, 기본 켜짐) | 같은 결과의 다른 카드가 출처를 가졌으면 이 카드의 "검증 안 됨" 배너는 연도·수치 같은 강한 사실이 있을 때만(책 제목·"평균·자료" 낱말로는 안 띄움) |
 | `PDF_TEXT=off`(11-21, 기본 켜짐) | 출처 PDF(6MB 이하)를 받아 글자를 뽑아 출처 대조에 쓴다(`links/pdf-text.ts`, unpdf 1.9.1). 80쪽·3초까지만 읽고(쪽당 300자 미만인 희박한 문서·스캔본도) 다 못 읽었으면 partial — partial에서 값을 못 찾아도 각주를 지우지 않는다(확인 불가). 저장 결과물의 PDF 인용 23건: 판정 이동 2건(1 지원·1 못 찾음, 그 1건은 "1930년대" 연대 표현 오탐이라 고침) |
 | `REFERENCE_BOOK_TASK=legacy`(11-21, 기본: 참고 목록에 적는 항목은 책 과제 아님) | 책 과제 판정(`book-hint.ts`)에서 "참고한 도서를 기록한다"·"참고문헌(도서·논문)을 정리한다"·"출처(도서…)를 밝힌다" 같은 **참고 목록 문장**을 빼는 것을 끈다. (도서관·도서산간·독서실 제외는 스위치 없이 항상.) `rule-audit.ts 책과제` 27문장 통과. 역사-05 51.7→23.5초 |
+| `PLACEHOLDER_GUARD=off` / `VALUE_FIELD_NOTE=off`(11-24, 기본 켜짐) | 빈칸뿐인 단계를 분량 바닥 보정에서 빼고 항목별 빈칸 틀로(자료부족 단계가 설명문으로 부풀던 것) / 책 제목·저자 같은 값 칸은 "이름 한 줄"이라고 필수 항목 블록에 알림(값 칸 문단이 후처리로 줄어 분량이 700자로 깎이던 것, 근거 notes 맨 아래) |
+| `MATERIAL_FORM=notes`(11-25, 기본: 메모·키워드·개조식을 직접 말한 안내문만 불릿, 나머지 문단) | "자료 수집" 같은 재료 단계를 항상 한 줄 불릿 메모로(예전). 인권 저널은 "기록"만 말했는데 불릿 한 문장씩 나와 분량 목표와 어긋났다. 같은 날 되풀이 지우기가 재료 단계↔뒤 단계(신문)를 한 산출물로 오판하던 것도 수정(스위치 없음) |
+| `ITEM_SHARE_NOTE=off` / `DISTINCT_WORKS=off` / `SELECTION_RECENCY=off`(11-26, 기본 켜짐) | 칸 종류별 분량 문장(생각 푸는 칸은 길게·이름 칸은 한 줄; 단계 줄·문장 상한이 있으면 건너뜀) / "작품 N개를 골라 각각"이면 차시마다 다른 작품 배정(+조사에서 수록 작품 제목 요청) / 안내문이 "최신·트렌드"를 요구하면 선정 후보를 최근 3년으로. 근거·재고는 notes 맨 아래 |
+| `MATERIAL_ITEM_SHARE=off` / `ANALYZE_LINES=off`(11-26, 기본 켜짐) | 재료 단계(자료 수집·문단형)에 "항목마다 약 X자씩" 한 줄(같은 프롬프트 재전송 중앙 +15~28%) / 분석 스키마의 writing_guide에 "칸마다 빈 줄 수를 적을 것" 한 줄(같은 사진 분석 1/3→6/6 기록) |
+| `COMPOUND_BOX=off`(11-26, 기본 켜짐) | 양식 칸 크기(줄·문장 상한)가 정해진 과제에서 "나열된 항목 줄은 구체적으로 길게"를 "칸에 들어갈 만큼 한두 문장"으로 바꾼다(사회-03 자료조사 376→291자). 칸 종류 문장(`ITEM_SHARE_NOTE`)에는 주제 칸 "한두 문장"도 포함 |
+| `SELECTION_TEXTBOOK=off` / `MULTI_PLACE=off` / `BOOK_HEDGE=off` / `EXPERIMENT_SCAFFOLD=legacy`(11-27, 기본 켜짐) | 안내문이 "교과서 문제 고르기"면 후보를 교과서 쪽수가 아닌 대상으로(수학-01 지어낸 예제 번호) / 서로 다른 국가·지역 여러 개 선정(사회-01) / "(…일 수 있음)"·"혹은" 얼버무린 책 제목 후보 거르기(과학-03) / 실험 가설·변인 틀은 설계 낱말이 있을 때만(과학-02 "원리 설명" 단계) |
+| `VERB_PAIR=off` / `CANDIDATE_STEP=off`(11-27, 기본 켜짐) | "해결·보완할 수 있는 방법"의 "·"를 나열로 쪼개지 않음(가정-01 라벨 "어려움을 해결:"이 학생 글에 찍힘) / 안내문이 "후보 N개 선정" 단계를 요구하면 자동 선정된 대상도 그 단계에서는 후보 여럿 중 하나로(과학-06). 가정-01 "명칭으로 작성" 칸을 이름 한 줄로 두는 것은 `ITEM_SHARE_NOTE`에 묶임 |
+| `ENGLISH_PLAN_SCALE=off` / `LENGTH_EACH=off`(11-27, 기본 켜짐) | 영어 결과물의 역할별 기본 글자 수를 한국어 기준 2.5배로(영어 에세이가 한국어 상한에 갇힘) / "각 에세이는 800-1000 words"를 전체 분량으로 보고 단계 수로 나누지 않음 |
+| `PAGE_LENGTH=off` / `BLANK_INSTRUCTIONS=off` / `EN_SEARCH_LANG=off`(11-29, 기본 켜짐) | 타자로 쓰는 안내문(손글씨 시간 상한 없음)의 "2쪽 이상"·"8-12 pages"를 분량으로(쪽당 한국어 1,000자·영어 1,700자, 글자 크기 "10p"는 쪽이 아님) / "…은 [직접 작성: x]에 적는다" 같은 작성 안내 문장을 빈칸이 값인 문장으로 / 영어 화면일 때 조사를 영어 검색어·자료로 |
+| `TABLE_LABEL_WORDS=legacy` / `TABLE_BLANKS=legacy` / `NEWSPAPER_NO_ITEMS=legacy`(11-30, 기본 켜짐) | 표 요구 문장이 단계를 가릴 때 형제 단계 여럿에 공통인 낱말("STEP"·"차시")을 무시(단계 이름이 전부 "STEP N"이라 네 단계 전부에 "수치를 표로 써라"가 붙던 것) / 표 줄 안 데이터 값 칸("[직접 작성: 7/1 서울 농도]")을 빈칸 상한에 세지 않음 / 필수 항목이 없어도 단계 설명이 "신문을 만든다"면 신문 형식 블록(제호·머리기사 등)을 줌 |
+| `LEAK_CHECK=off`(12-01, 기본 켜짐) | 우리 프롬프트 낱말("사실 노트"·"학생이 하지 않은 활동"·"임의로 만들어 쓰지" …)이 학생 글에 샌 문장은 코드가 지우고(`prompt-leak.ts`, 표 칸 안 포함 — 다시 쓰게 하면 같은 말을 되풀이했다), "안내문/제공된 정보에는 … 없어 ~할 수 없다" 짝 문장은 거절문 보완 경로로(`refusal.ts`). 저장 결과물 819개에서 기본 경로 걸림 0, 사진 직접 읽는 경로(`ESSAY_LEAN_WRITE=on`) 시험물에서만 걸림 |
+| `VISUAL_PHOTO=off`(12-01, 기본 켜짐) | 안내문에 **그림·도표·데이터 표**가 풀이 재료로 실려 있으면(`analyze:visuals` 전용 질문 1건, 병렬·lite 약 $0.0005 → `core_task_info.has_visual_material`) 그 안내문에만 기본 경로의 글쓰기 호출에 사진을 함께 준다(프롬프트는 그대로, 사진+한 줄). 화면은 route의 `wantsNoticeImages`가 true일 때만 사진을 보관한다. 저장 안내문 34종 중 2종(과학-02·09)만 켜짐, 글만 있는 안내문은 예전과 동일(글만 있는 안내문은 사진을 더해도 오르지 않았다 — 11-15 6종). 과학-02 실험 그림 설명 2건 틀림→2/2 맞음. **칸 크기 질문(`analyze:boxes`)에 합쳐 묻지 말 것**(칸 높이 17%→9~11%로 흔들림) |
+| `TABLE_AXIS=legacy`(12-02, 기본 켜짐) | 작성 기준이 "A·B·C 열에 …"처럼 **열 이름을 직접 밝혔고** 그 이름이 `required_items`에 없으면, 항목을 열이 아니라 **줄 이름**으로(`table-form.ts namedColumns`, 머리글 "구분", 분량 칸 수에서 그 열은 뺌 `axisColumnCount`). 과학-09 실험1 표가 가로세로 뒤집혀 나오던 것(사진을 줘도·방향 한 줄을 더해도 2/2 그대로였고 이 규칙으로 2/2 바로잡힘). 그런 문장이 없으면 아무것도 안 바뀐다(저장 표 안내문 6종 중 과학-09만) |
+| `TABLE_BLANK_OK=off`(12-02, 기본 켜짐) | 글에 표가 있는지 보는 `hasDataTable`이 표 본문에 **숫자**를 요구해, 학생이 채울 값 칸(`[직접 작성: 색]`)뿐인 올바른 실험 결과표를 "표를 글에 만들지 않음"·"표 양식 칸이 표가 아님"으로 오판했다(11-30의 빈칸 규칙과 충돌). 오판된 단계는 보완이 돌아 호출 5→7~9건이 되고 보완 지시가 요약의 12열을 다시 못 박았다. 빈칸 표시도 표 내용으로 센다. 사진이 붙은 안내문(`VISUAL_PHOTO`)에서는 표 블록·단계 줄이 열 틀을 못 박지 않고 "첨부 사진의 표 그대로"로 바뀐다(과학-09 실험2 12열→사진과 같은 1~8ml 표 2/2) |
+| `SKIP_CI_CHECK=1`(Vercel 환경변수, 비상구) | 배포 앞 단위 테스트 관문(`scripts/ci-check.mjs`, `vercel.json` buildCommand)을 건너뜀. Node가 22.18 미만이면 자동으로 건너뛰고 로그에 경고 |
+| `TABLE_GROUP=off` / `FURTHER_READING=legacy`(11-29, 기본 켜짐) | 활동지 안의 표를 열 이름 소제목으로 풀지 않고 분석이 "표 칸: <표 이름> — 열 A / B / C"로 적으면 마크다운 표로(분석 프롬프트 두 문장 + `essay/table-form.ts tableGroups`; 항목이 빈 단계 전체 표는 그 열로) / "추가 독서·독서 자료"를 책 과제로 읽지 않음(영어 "wider reading"이 한국 책 후보를 돌렸다) |
+| `EMPTY_ANALYSIS=off`(11-29, 기본 켜짐) | 분석이 결과물을 하나도 못 찾았으면(강의계획서·무관한 사진) `insufficient_data`로 돌려 "안내문에서 충분한 정보를 읽지 못했어요"를 보이고 빈 선택 화면으로 넘기지 않음(걸러낸 결과가 비는 경우는 제외) |
+| `ANALYSIS_UNION=on`(11-29, **기본 꺼짐**) | 같은 사진을 동시에 두 번 분석해 요구사항 문장만 합집합(최대 4개). 재현율 +0.10~0.19(부풀려진 값)지만 되풀이 문장이 규칙 입력(`selectionCount` 등)을 바꿀 수 있고 진짜 새 조건 대부분이 시험 운영 조건이라 켜지 않음. 근거·다시 볼 조건 notes 맨 아래 |
+| `FORM_BOXES=off`(11-27, 기본 켜짐) | 양식 사진의 빈 칸 크기(높이 %·안내 뜻)를 전용 질문 1건(분석과 동시)으로 읽어 `core_task_info.form_boxes`에 두고, 생성에서 항목(칸)마다 글자 수·칸 안내를 프롬프트에 말하고 그 단계 총량 목표를 칸 합계로 한다(`essay/box-pct.ts`). 양식이 아닌 안내문은 빈 목록. 사진 대조에서 분석 한 호출의 칸 줄 수가 큰 칸을 줄여 읽던 것을 풂 |
 | `ANTI_AI_TONE_VERSION`(기본 v3) | 문체 규칙 버전 |
 
 ### 지켜야 할 규칙 (생성 파이프라인)
