@@ -77,6 +77,16 @@ export interface CoreTaskInfo {
    * 운영 문장을 요구사항에서 빼 버려, 분석 요약만 보면 34종 중 1종만 "현장 작성"으로 읽혔다(2026-11-15). 생성 프롬프트에는 넣지 않는다(배점·일시가 들어 있다).
    */
   notice_text?: string;
+  /**
+   * 양식 사진의 **빈 칸 목록**(칸 이름·높이 %·칸이 요구하는 뜻). 칸 크기만 묻는 전용 질문(analyze의 form_boxes 호출)이 낸다 — 거대한 분석 한 호출은 큰 칸을 줄여 읽었다.
+   * 양식이 아닌 안내문은 없다. 생성에서 항목(칸)마다 글자 수를 내는 데만 쓴다(essay/box-pct.ts, FORM_BOXES=off).
+   */
+  form_boxes?: { name: string; pct: number; hint?: string }[];
+  /**
+   * 안내문 사진에 **글이 아닌 풀이 재료**(실험 장치 그림·도형·그래프·표·지도·사진 자료)가 실려 있는가. 요약(core_task_info)은 그림을 글로 옮기지 못해 틀린 설명이 나온다.
+   * `analyze:boxes` 전용 질문이 내고, 켜져 있으면 글쓰기 호출에 사진을 함께 보낸다(quality-flags.ts visualPhotoOn). 없으면 거짓으로 본다.
+   */
+  has_visual_material?: boolean;
 }
 
 export interface AnalyzeResult {

@@ -29,13 +29,17 @@ export interface VisualElement {
 
 /** 단계 이름이 긴 실제 안내문("경제 문제 분석 및 소견 평가지")은 요구사항에 통째로 나오지 않는다 — 이름의 낱말이 겹치면 그 단계를 말한 것으로 본다. */
 const GENERIC_LABEL_WORD = /^(?:작성|제출|활동|내용|자료|단계|과제|결과|글|및|또는)$/;
-function labelMentioned(label: string, line: string): boolean {
+// 형제 단계 이름 여럿에 공통으로 든 낱말("STEP"·"차시"·"단계")은 어느 단계를 가리키는지 알려 주지 못한다.
+// 2026-11-30 실제 사용자 과학 보고서: 단계 이름이 전부 "STEP 1…STEP 4"라 "STEP 2는 … 표 또는 이미지로 증빙한다" 한 문장이 네 단계 전부에 "수치를 표로 써 넣어라"를 붙였고,
+// 탐구 질문·가설 단계에까지 무관한 수치 표("17년·485일")가 들어갔다. TABLE_LABEL_WORDS=legacy로 끈다.
+function labelMentioned(label: string, line: string, siblings: VisualElement[] = []): boolean {
   const text = line.replace(/\s/g, "");
   const whole = label.replace(/\s/g, "");
   if (whole.length >= 2 && text.includes(whole)) return true;
+  const shared = (w: string) => process.env.TABLE_LABEL_WORDS !== "legacy" && siblings.filter((s) => s.label.includes(w)).length >= 2;
   return label
     .split(/[\s·/,()]+/)
-    .filter((w) => w.length >= 2 && !GENERIC_LABEL_WORD.test(w))
+    .filter((w) => w.length >= 2 && !GENERIC_LABEL_WORD.test(w) && !shared(w))
     .some((w) => text.includes(w));
 }
 
@@ -100,7 +104,7 @@ export function needsDataTable(
     if (!wantsTable(sentence)) return false;
     const owners = sentenceOwners(sentence, siblings);
     if (owners.length > 0) return owners.some((o) => o.label === el.label);
-    return soleStep || labelMentioned(el.label, sentence);
+    return soleStep || labelMentioned(el.label, sentence, siblings);
   });
 }
 
@@ -109,20 +113,26 @@ export function dataTableInstruction(labels: string[]): string {
   if (labels.length === 0) return "";
   return (
     `\n【표·그래프 — 반드시 지킬 것】 ${labels.map((l) => `"${l}"`).join(", ")} 단계는 수치나 연표를 마크다운 표로 직접 써 넣을 것:\n` +
-    `| 연도 | 값 |\n| --- | --- |\n| 2011 | 57.0% |\n처럼 머리줄과 구분줄을 갖춘 표로 쓰되 열 이름은 내용에 맞게 정한다(통계는 "값", 인물·사건 연표는 "사건"). 수치와 연도는 조사로 확인된 것만 넣고, 수치가 없는 연표 줄에 값을 지어 넣지 않는다.\n` +
+    `| 연도 | 값 |\n| --- | --- |\n| 2011 | 57.0% |\n처럼 머리줄과 구분줄을 갖춘 표로 쓰되 열 이름은 내용에 맞게 정한다(통계는 "값", 인물·사건 연표는 "사건"). 수치와 연도는 조사로 확인된 것만 넣고, 수치가 없는 연표 줄에 값을 지어 넣지 않는다. 학생이 직접 내려받거나 재서 채울 값(날짜별·지역별 일별 자료, 직접 측정한 값)은 열·행(날짜·지역·변인)만 틀로 만들고 값 칸을 [직접 작성: 무엇]으로 둔다 — 그 자리를 관련 없는 수치로 채우지 말 것.\n` +
     `"아래 그래프는 ~를 나타낸다", "그래프 삽입"처럼 설명이나 자리 표시로 대신하지 말 것. 그림으로 그려야 하는 그래프는 이 표를 보고 학생이 직접 그린다.\n`
   );
 }
 
-/** 글에 실제 표가 있는가 — 머리줄·구분줄·숫자가 든 줄을 갖춘 마크다운 표. */
+/**
+ * 글에 실제 표가 있는가 — 머리줄·구분줄·숫자가 든 줄을 갖춘 마크다운 표.
+ * 학생이 직접 재서 채울 값 칸은 "[직접 작성: 색]"처럼 **숫자 없는 빈칸**으로 두라고 정했는데(2026-11-30), 이 검사가 숫자를 요구해
+ * 올바른 실험 결과표(과학-09)를 "표를 글에 만들지 않음"·"표 양식 칸이 표가 아님"으로 오판했다 — 오판된 단계는 보완이 돌아 호출이 5→7~9건으로 늘고, 보완 지시가 요약의 12열을 다시 못 박았다(2026-12-02).
+ * 빈칸 표시가 든 줄도 표 내용으로 센다. TABLE_BLANK_OK=off로 되돌린다.
+ */
 export function hasDataTable(content: string): boolean {
+  const filled = process.env.TABLE_BLANK_OK === "off" ? /\d/ : /\d|\[직접 작성/;
   const lines = content.split("\n").map((l) => l.trim());
   for (let i = 0; i + 2 < lines.length + 1; i++) {
     if (!/^\|.*\|$/.test(lines[i] ?? "")) continue;
     if (!/^\|[\s:|-]+\|$/.test(lines[i + 1] ?? "")) continue;
     const body = lines.slice(i + 2).findIndex((l) => !/^\|.*\|$/.test(l));
     const rows = (body < 0 ? lines.length - (i + 2) : body);
-    if (rows >= 1 && lines.slice(i + 2, i + 2 + rows).some((l) => /\d/.test(l))) return true;
+    if (rows >= 1 && lines.slice(i + 2, i + 2 + rows).some((l) => filled.test(l))) return true;
   }
   return false;
 }

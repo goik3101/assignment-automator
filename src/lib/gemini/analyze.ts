@@ -3,19 +3,44 @@ import { generate, type LlmPart } from "@/lib/llm";
 import { normalizeSubject } from "./normalize-subject";
 import { recoverFormFields } from "@/lib/essay/notice-form";
 import { recoverBeatTable, rhythmOn } from "@/lib/essay/rhythm-check";
-import { noticeFormOn } from "@/lib/essay/quality-flags";
+import { noticeFormOn, visualPhotoOn } from "@/lib/essay/quality-flags";
 import { parseLengthConstraint, distributeSharedLength } from "./length-parse";
+import { mergeAnalysisText } from "./analysis-union";
 import { withoutOtherAreaNotes, dropInterrogativeItems, dropRepeatedSiblingItems, foldSkeletonItems, soloDefault, dropNonSubmissionActivities, dropNote, ensureQuestionSteps, ensureSomeTextStep, fallbackSubject, forceTextSubmissionIfNoExternalHint, textWhenBoxesToFill } from "./analysis-normalize";
 import { splitAnalysisItems } from "./analysis-items";
 import { reconcileItemLabels } from "@/lib/essay/item-reconcile";
 import { formRequirementsOn, qualityFixesOn } from "@/lib/essay/quality-flags";
 import { lengthFromAnalyzeOn, sanitizeLengthEstimate } from "@/lib/essay/length-estimate";
 import type { AnalyzeResult } from "@/types/task";
+import { formBoxesOn, sanitizeFormBoxes, type FormBox } from "@/lib/essay/box-pct";
 
 // 기획서 6-0 1단계: 안내문에서 administrative_info(제출기한 등)와
 // core_task_info(주제·요구사항 등)를 "물리적으로 분리"해서 추출한다.
 // 이 스키마 강제는 그라운딩 없는 이미지 분석 단계에 적용되는 것으로,
 // 검색+생성 단계(5-1)의 그라운딩+JSON 이슈와는 별개다.
+// 양식 칸의 빈 줄 수를 writing_guide(1)에 적게 하는 한 줄. 같은 지시가 아래 프롬프트에도 있는데 같은 사진을 3번 분석하면 1번만 따랐다(수학-02, 2026-11-26) —
+// 출력 칸의 설명에도 두면 따르는 비율이 오르는지 본다. ANALYZE_LINES=off로 뺀다.
+// 활동지 안의 표(열 이름을 항목으로 쪼개지 않고 표 이름 + '표 칸:' 문장) — TABLE_GROUP=off로 끈다(essay/table-form.ts tableGroups).
+const TABLE_GROUP_ON = process.env.TABLE_GROUP !== "off";
+const LINE_COUNT_NOTE = process.env.ANALYZE_LINES === "off" ? "" : "(양식 칸에 학생이 쓸 빈 줄이 보이면 **칸마다 '칸 이름 약 N줄'**도 반드시 적을 것, 한 줄 25~35자)";
+// 양식 사진의 빈 칸 크기만 묻는 전용 질문(essay/box-pct.ts의 근거). 이름표는 그대로, 높이는 사진 전체 높이 대비 %, 안내는 뜻만(예시 내용 제외).
+export const FORM_BOXES_QUESTION =
+  "이 사진이 학생이 **손으로 글을 쓰는 빈 칸이 있는 양식**이면, 그 빈 칸들을 위에서 아래 순서로 모두 적어라(사진이 여러 장이면 장마다 위에서 아래로 이어서). 칸마다: name(칸 이름표 그대로), " +
+  "pct(그 칸의 세로 높이가 **이 사진 전체 높이의 몇 %인지** 정수, 이름표·안내 문구가 차지한 높이 포함), hint(칸 안에 인쇄된 안내 문구에서 '무엇을 쓰라는 뜻인지'만 25자 이내로 — 예시 내용은 빼라). " +
+  "빈 칸 양식이 아니면(안내문·채점표·문제지만 있으면) boxes를 빈 배열로 둔다.";
+const FORM_BOXES_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: { boxes: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: { name: { type: Type.STRING }, pct: { type: Type.INTEGER }, hint: { type: Type.STRING } }, required: ["name", "pct", "hint"] } } },
+  required: ["boxes"],
+};
+// 안내문에 **글이 아닌 풀이 재료**(그림·도표·데이터 표)가 실려 있는지 묻는 전용 질문(VISUAL_PHOTO=off로 뺀다, quality-flags.ts visualPhotoOn).
+// 칸 크기 질문에 같은 줄로 얹었더니 그 질문의 본래 일이 흔들렸다(과학-02 칸 높이 17%×4가 9~11%로, 옛 질문은 3/3 17%) — 그래서 따로 묻는다. 칸 크기와 병렬이라 시간은 늘지 않는다.
+// 일정표·배점표를 그림·표로 오인하는 것(과학-06·국어-02)과 학생 작품 예시 사진을 재료로 보는 것(과학-04)을 둘 다 제외로 못 박았다.
+export const VISUALS_QUESTION =
+  "이 사진에 학생이 **그 내용을 읽어 내서 풀거나 설명해야 하는 글이 아닌 자료**(실험 장치·과정 그림, 도형, 그래프, 실험·통계 **데이터**가 든 표, 지도)가 실려 있으면 visuals를 true, 없으면 false로 답하라. " +
+  "일정표·배점표·채점 기준표·평가 요소표, 학생이 채울 빈 양식 칸, 학생 작품의 예시 사진·견본(포스터·인포그래픽 예시), 사이트·앱 사용법을 보여 주는 화면 캡처, QR 코드, 로고·도장·장식은 해당하지 않는다(false).";
+export const VISUALS_SCHEMA: Schema = { type: Type.OBJECT, properties: { visuals: { type: Type.BOOLEAN } }, required: ["visuals"] };
+
 export const ANALYZE_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: {
@@ -176,9 +201,11 @@ export const ANALYZE_SCHEMA: Schema = {
           type: Type.STRING,
           description:
             "안내문(채점 기준표·양식·예시 답안)에서 '글을 어떻게 써야 점수를 받는지'만 700자 이내로, 아래 순서대로 정리: " +
-            "(1) 학생이 채울 양식의 칸 구성 — 단계(요소)마다 칸 이름·순서·개수(예: '최종 글: Product / Purposes / Features(Benefits) / Limits / Suggestions 칸', '6칸, 칸마다 그림 + 아래 「들어갈 말」 한 줄', '인터뷰: 질문1·답변1·질문2·답변2'). " +
+            "(1) 학생이 채울 양식의 칸 구성 — 단계(요소)마다 칸 이름·순서·개수" + LINE_COUNT_NOTE + "(예: '최종 글: Product / Purposes / Features(Benefits) / Limits / Suggestions 칸', '6칸, 칸마다 그림 + 아래 「들어갈 말」 한 줄', '인터뷰: 질문1·답변1·질문2·답변2'). " +
             "(2) 예시 답안(파란 글씨 등 이미 채워진 견본)이 있으면 단계마다 그 형식과 대략 분량(칸마다 몇 문장, 전체 몇 자·몇 단어) — 예시의 소재·이름은 쓰지 말고 '예시 내용은 베끼지 말 것'이라고 적을 것. " +
             "(3) 채점 기준의 내용·형식 기준(예: '기사는 누가·언제·어디서·무엇을·어떻게·왜가 드러나게', '인터뷰는 1945~1948년 주요 사건을 소재로', '만평 또는 광고 중 하나', '수동태·It~that 강조·관계대명사를 쓰고 밑줄'). " +
+            "(4) 글의 구성(서론·본론·결론 등)이 **부분마다 쓸 내용과 함께** 적혀 있으면 그 내용을 줄이지 말고 부분별로 옮길 것(예: '서론: 비평 대상 소개 / 본론: 관점·장단점을 근거와 함께 / 결론: 요약·평가·의미'). " +
+            (TABLE_GROUP_ON ? "(5) 한 단계 안에 **격자 표**가 있으면 표마다 '표 칸: <단계 이름> — <표 이름>: 열 A / B / C' 한 문장을 **반드시** 적을 것(열 머리글은 안내문 그대로). " : "") +
             "사진 준비 방법·AI 사용 주의·배점·날짜·감점·준비물 같은 행정 정보는 쓰지 말 것. 해당 내용이 없으면 빈 문자열.",
         },
       },
@@ -250,7 +277,7 @@ const BASE_SYSTEM_INSTRUCTION = `
   본문")에만 적용되는 게 명확하면 그 단계에만 채우고, 다른 단계(예: "1차시
   개요")에 별도로 다른 분량 기준이 있으면 그 단계에는 그 표현을 따로 채울
   것 — 안내문 전체에 적용되는 공통 분량이면 해당하는 모든 단계에 같은
-  표현을 채울 것.
+  표현을 채울 것. 단 "각 글(에세이)은 800-1000 words"처럼 **글마다 따로** 적용되는 분량이면 표현 앞에 "각각"을 붙일 것(예: "각각 800-1000 words").
 - required_items는 그 단계에 대해 안내문이 "이 항목들을 조사/작성하라"고 **직접
   나열한 세부 항목**만 안내문 순서대로 짧은 항목명으로 담을 것. 안내문 문장에
   "A, B, C, D에 대한 자료를 수집", "가설·준비물·방법을 쓰고"처럼 항목이 실제로
@@ -271,6 +298,9 @@ const BASE_SYSTEM_INSTRUCTION = `
   · **이름표가 붙은 기입란("제목:", "내용:", "주제:", "느낀 점:", "질문 1", "답변 1")** — 콜론이나 네모 이름표가 붙어 있고 그 옆·아래에 학생이 쓸 빈 줄이 있으면 칸이다.
   · **문장 안의 괄호 기입란("오늘은 (    )씨와의 인터뷰를 준비해 보았습니다" → 항목 "인터뷰 대상")** — 괄호에 무엇을 적는지를 항목 이름으로 삼을 것.
   칸이 아닌 것: 그림을 그리는 칸 안의 부분 이름("<들어갈 말>", 그림 칸 자체), 머리글·제호·학년/반/번호/이름 기입란.
+${TABLE_GROUP_ON ? `  · **한 단계(활동지) 안에 격자 표가 있으면** 그 표의 열 머리글("번호 | 자료 제목 | 자료 유형 | 핵심 요약")을 required_items에 따로따로 넣지 말고 **표 이름 하나**("자료 정리표")만 넣은 뒤,
+    writing_guide에 "표 칸: <단계 이름> — <표 이름>: 열 A / B / C" 한 문장으로 열 머리글을 안내문에 적힌 그대로 적을 것.
+    **단, 그 단계 전체가 표 하나(행동기록표·사례 분석표 등)면 이 규칙을 쓰지 않는다 — 열 머리글을 required_items에 안내문 그대로 넣는다**(예: 행동기록표 → ["날짜(또는 시간)", "활동 내용", "구체적 실행", "느낀 점"]).` : ""}
   같은 칸을 그림 칸과 글 칸으로 나눠 두 항목으로 세지 말 것.
 - **빈 양식지와 채점 기준표는 다른 것이다.** 양식지는 "어느 칸에 무엇을 쓰는가"(→ required_items)를 주고, 채점 기준표는
   "무엇을 잘 써야 점수를 받는가"(→ writing_guide)를 준다. 채점 기준의 설명("누가·언제·어디서·무엇을·어떻게·왜가
@@ -304,7 +334,7 @@ const FORM_REQUIREMENTS_INSTRUCTION = `
 - 발표·말하기를 "대본 없이" 하라고 한 경우, 그 발표 자체는 학생이 말로 수행하는 것이라 task_elements에 넣지 말고 requirements에 "대본 없이 발표(시간 …)"로 남길 것. 발표 준비로 만드는 개요·스토리보드·발표 자료는 별도 단계로 둔다.
   단, 스토리보드·콘티처럼 **장면마다 화면(그림)을 적는 단계가 이미 있으면** 그 화면에 쓸 그림·시각 자료를 "발표용 시각 자료"처럼 또 하나의 단계로 만들지 말 것 — 같은 결과물을 두 번 세는 것이다. 그림 자료 조건은 스토리보드 단계의 description에 남긴다.
 - "8장면", "5문장 이내", "10줄", "3문단"처럼 개수가 정해진 조건은 해당 단계의 description과 requirements에 숫자 그대로 적을 것(채점 기준표에만 있어도 옮길 것). 개수를 세어 바꾸거나 빼지 말 것.
-- 그림 자료의 종류 제한("그림·그래프·표만 가능"), 제목 형식 조건("제목에는 명사형 키워드 1~2개"), 근거·출처 개수 조건, 그리고 작성 방식 제한("대본 없이", "스토리보드에는 간단히 표시", "개요만", "줄글로")은 안내문에 적힌 그대로 해당 결과물의 description이나 requirements에 남길 것. "만 가능"을 "활용할 수 있다"로 완화하거나 표현을 바꾸지 말 것. 이 조건들은 생성 단계가 그대로 읽어 쓰므로, 한 줄이라도 빠지면 안내문과 다른 결과물이 나온다.
+- 그림 자료의 종류 제한("그림·그래프·표만 가능"), 제목 형식 조건("제목에는 명사형 키워드 1~2개"), 근거·출처 개수 조건, 시험 범위(단원 이름과 교과서 쪽수), 그리고 작성 방식 제한("대본 없이", "스토리보드에는 간단히 표시", "개요만", "줄글로")은 안내문에 적힌 그대로 해당 결과물의 description이나 requirements에 남길 것. "만 가능"을 "활용할 수 있다"로 완화하거나 표현을 바꾸지 말 것. 이 조건들은 생성 단계가 그대로 읽어 쓰므로, 한 줄이라도 빠지면 안내문과 다른 결과물이 나온다.
 `;
 function systemInstruction(): string {
   return formRequirementsOn() ? `${BASE_SYSTEM_INSTRUCTION}
@@ -428,6 +458,34 @@ export async function analyzeAssignment(
           return null;
         })
     : Promise.resolve(null);
+  // 칸 크기만 묻는 전용 질문을 분석·전사와 **동시에** 돌린다(시간 추가 없음, 호출 1건 ≈ $0.001). 양식이 아닌 안내문은 빈 목록이라 아무것도 안 붙는다.
+  // 같은 사진에서 분석 한 호출은 칸 줄 수를 절반쯤 놓치거나 큰 칸을 줄여 읽었고, 이 질문은 사진에서 직접 잰 값과 거의 같았다(box-pct.ts).
+  const boxesPromise: Promise<FormBox[]> =
+    formBoxesOn() && input.imageBase64
+      ? generate({ label: "analyze:boxes", role: "analyze", prompt: [...parts.filter((p) => "image" in p), { text: FORM_BOXES_QUESTION }], schema: FORM_BOXES_SCHEMA })
+          .then((r) => sanitizeFormBoxes((JSON.parse(r.text || "{}") as { boxes?: unknown }).boxes))
+          .catch((err) => {
+            console.warn("[analyzeAssignment] 칸 크기 호출 실패(칸 크기 없이 진행)", err instanceof Error ? err.message : err);
+            return [] as FormBox[];
+          })
+      : Promise.resolve([] as FormBox[]);
+  // 그림·표가 실린 안내문인지(→ 글쓰기에 사진을 함께 준다). 실패하면 없는 것으로 보고 기본 경로로 간다.
+  const visualsPromise: Promise<boolean> =
+    visualPhotoOn() && input.imageBase64
+      ? generate({ label: "analyze:visuals", role: "analyze", prompt: [...parts.filter((p) => "image" in p), { text: VISUALS_QUESTION }], schema: VISUALS_SCHEMA })
+          .then((r) => (JSON.parse(r.text || "{}") as { visuals?: unknown }).visuals === true)
+          .catch((err) => {
+            console.warn("[analyzeAssignment] 시각 자료 판별 호출 실패(사진 없이 진행)", err instanceof Error ? err.message : err);
+            return false;
+          })
+      : Promise.resolve(false);
+  // 같은 사진을 한 번 더 **동시에** 분석해 요구사항·작성 기준의 흘린 세부를 합친다(analysis-union.ts, 시간 추가 없음). ANALYSIS_UNION=on일 때만(기본 꺼짐).
+  const secondText: Promise<string | null> =
+    process.env.ANALYSIS_UNION === "on"
+      ? runAnalyze()
+          .then((r) => r.text ?? null)
+          .catch(() => null)
+      : Promise.resolve(null);
   let response = await runAnalyze();
   // 실측(같은 안내문 4회 분석 중 1회): 항목 나열이 통째로 8~9개의 별개 "단계"로 쪼개지는 오분석. 이런 모양(5개 이상, 항목 나열 없음)이면 한 번만 다시 분석하고 단계가 더 적은 쪽을 쓴다.
   try {
@@ -443,7 +501,11 @@ export async function analyzeAssignment(
     // 재분석은 보조 수단 — 실패해도 첫 결과를 그대로 쓴다
   }
 
-  const raw = response.text;
+  const unioned = mergeAnalysisText(response.text ?? "", await secondText);
+  if (unioned.added.requirements + unioned.added.guide > 0) {
+    console.log(`[analyzeAssignment] 두 번째 분석에서 요구사항 ${unioned.added.requirements}개·작성 기준 ${unioned.added.guide}문장을 더함`);
+  }
+  const raw = unioned.text || response.text;
   // 어느 모델이 안내문을 읽었는지 남긴다 — 운영에서 OPENAI_MODEL_ANALYZE가 빠지면 lite(gpt-5-mini)로 조용히 내려가고,
   // 그러면 안내문 조건을 5개 중 3개만 읽는다(2026-10-31에 기각한 실험). 그런데 그걸 확인할 길이 로그에 없었다.
   console.log(`[analyzeAssignment] model=${response.provider}/${response.model}`);
@@ -511,7 +573,7 @@ export async function analyzeAssignment(
   // 채점 기준의 "누가·언제·어디서…"는 칸 목록이 아니라 글에 담길 내용 안내다 — 소제목 구조로 쓰이지 않게 뺀다.
   // 칸이 있는 제작물(카드뉴스·신문 등)은 글 단계로 올린다 — 칸에 들어갈 말은 학생이 써야 하고,
   // 산출물 이름만 보고 external_production에 두면 같은 안내문인데 실행마다 글을 받았다 못 받았다 한다.
-  const distributedRaw = distributeSharedLength(task_elements_raw).map((e) =>
+  const distributedRaw = distributeSharedLength(task_elements_raw, parsed.core_task_info.requirements).map((e) =>
     foldSkeletonItems(dropInterrogativeItems(textWhenBoxesToFill(forceTextSubmissionIfNoExternalHint(e, parsed.core_task_info.topic))))
   );
   // 앞 단계와 같은 칸 목록을 또 가진 뒤 단계의 중복 칸을 뺀다(analysis-normalize.ts dropRepeatedSiblingItems).
@@ -549,6 +611,8 @@ export async function analyzeAssignment(
 
   // 안내문 원문의 표 구조에서 **분석이 흘린 양식 칸**을 되찾는다(notice-form.ts).
   // 분석이 만든 구조는 실행마다 흔들리고(2026-11-01 측정) 흘린 칸은 아래 어디서도 복구되지 않는다.
+  const formBoxes = await boxesPromise;
+  const hasVisuals = await visualsPromise;
   const noticeText = parallelTranscript ? ((await transcriptPromise) ?? undefined) : (parsed as { notice_text?: string }).notice_text;
   const recovered = noticeFormOn() ? recoverFormFields(task_elements, noticeText) : null;
   const withRecovered = recovered
@@ -585,7 +649,10 @@ export async function analyzeAssignment(
     // 병렬 전사는 분석 JSON 밖에서 왔으므로, 순차 모드와 같은 모양이 되게 결과에 얹는다(측정 도구·되찾기가 읽는다).
     ...(parallelTranscript && noticeText ? { notice_text: noticeText } : {}),
     subject,
-    core_task_info: { ...coreRest, ...(beatLine ? { provided_materials: [...(coreRest.provided_materials ?? []), beatLine] } : {}), ...(noticeText ? { notice_text: noticeText } : {}), requirements: withoutOtherAreaNotes({ requirements: solo.requirements }).requirements, task_elements: solo.elements, ...(solo.writing_guide ? { writing_guide: solo.writing_guide } : {}) },
+    core_task_info: { ...coreRest, ...(beatLine ? { provided_materials: [...(coreRest.provided_materials ?? []), beatLine] } : {}), ...(noticeText ? { notice_text: noticeText } : {}), ...(formBoxes.length >= 2 ? { form_boxes: formBoxes } : {}), ...(hasVisuals ? { has_visual_material: true } : {}), requirements: withoutOtherAreaNotes({ requirements: solo.requirements }).requirements, task_elements: solo.elements, ...(solo.writing_guide ? { writing_guide: solo.writing_guide } : {}) },
+    // 분석이 만들 결과물을 하나도 못 찾았으면(강의계획서·무관한 사진처럼 과제 설명이 없는 문서) 빈 선택 화면으로 넘기지 않고 "읽지 못했어요"로 돌려보낸다.
+    // 모델이 insufficient_data를 안 켠 채 빈 목록을 낸 실측: 광주대 강의계획서(2026-11-29). 걸러낸 결과가 비는 경우(수업 중 평가만 있는 안내문)는 건드리지 않는다.
+    insufficient_data: parsed.insufficient_data || (process.env.EMPTY_ANALYSIS !== "off" && task_elements_raw.length === 0),
     insufficient_reason: parsed.insufficient_reason || null,
   };
 }

@@ -38,6 +38,11 @@ export function evidenceSlotsOn(): boolean {
  * **기본 꺼짐**(2026-11-06 도입) — 이 표현이 안 읽혀서 5줄 칸에 신문 기본 범위(900~1500자)가 붙었다. 실측으로 효과가 확인되기 전에는 켜지 않는다.
  * LINE_LENGTH=on으로 켠다.
  */
+/** 쪽·원고지 분량 읽기(손글씨 평가가 아닐 때만). LINE_LENGTH=on이 줄 수 읽기와 함께 켜도 된다. */
+export function pageLengthOn(): boolean {
+  return process.env.PAGE_LENGTH !== "off";
+}
+
 export function lineLengthOn(): boolean {
   return process.env.LINE_LENGTH === "on";
 }
@@ -195,4 +200,14 @@ export function leanWriteOn(): boolean {
  */
 export function finalReviewOn(): boolean {
   return process.env.FINAL_REVIEW === "on";
+}
+
+/**
+ * **안내문에 그림·표·도표가 풀이 재료로 실려 있으면 그 안내문에만** 글쓰기 호출에 사진을 함께 보낸다(2026-12-01). `VISUAL_PHOTO=off`로 끈다.
+ * 왜: 분석 요약은 그림을 글로 옮기지 못한다 — 신선 안내문 10종 비교에서 기본 경로가 진 것은 전부 그런 경우였다(과학-02 실험 그림을 못 봐 압력 설명 2건이 틀림,
+ * 과학-09 표의 행·열이 뒤집힘). 글만 있는 안내문은 사진을 더해도 점수가 오르지 않았다(2026-11-15 6종, 11-19 2종) — 그래서 모든 안내문이 아니라 시각 자료가 있는 것만.
+ * 판별은 사진을 이미 보는 `analyze:boxes` 전용 질문의 한 칸(`visuals`)이라 새 호출이 없다.
+ */
+export function visualPhotoOn(): boolean {
+  return process.env.VISUAL_PHOTO !== "off";
 }

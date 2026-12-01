@@ -15,7 +15,7 @@ import {
   REAL_PERSON_NAME_RULE,
   FACTUAL_RIGOR_RULES,
   ACHIEVEMENT_INTERPRETATION_RULES,
-  RESEARCH_MATERIAL_RULES,
+  researchMaterialRules,
   REPORT_SECTION_RULES,
   FORM_FIDELITY_RULES,
   writingGuideBlock,
@@ -32,9 +32,11 @@ import {
   buildSourceListSection,
   stripTrailingItemHeading,
   inferDeliverableForm,
+  describesMakingNewspaper,
   isFinalReportForm,
   isProseForm,
   isResearchMaterialStep,
+  isNoteStyleMaterial,
   isSourceListItem,
   isUrlOnlyItem,
   placeSourceList,
@@ -75,7 +77,7 @@ import { trimItemSentences, trimToCeiling } from "@/lib/essay/hard-trim";
 import { handwriteBudget } from "@/lib/essay/handwrite-budget";
 import { withoutOtherAreaNotes } from "@/lib/gemini/analysis-normalize";
 import { withBookBodyItem } from "@/lib/essay/book-body-item";
-import { mainBookTitle, isPlausibleBookTitle } from "@/lib/essay/book-title";
+import { mainBookTitle, isPlausibleBookTitle, looksHedgedBookTitle } from "@/lib/essay/book-title";
 import { studentExcerptState } from "@/lib/questions/questions-pure";
 import { acceptReviewedSection } from "@/lib/essay/review-accept";
 import { dropDeadSourceFigures } from "@/lib/essay/dead-source-figures";
@@ -85,14 +87,19 @@ import { fillPlaceholderSourceLine } from "@/lib/essay/source-line";
 import { withHanjaScope, hanjaAllowed, isHanjaTask } from "@/lib/essay/hanja-scope";
 import { wantsExtraMaterial, ensureExtraMaterialSlot, extraMaterialKind } from "@/lib/essay/extra-material";
 import { isLetterStep, isPicturePanel, isTooWordy, panelRepairText, stripPanelCitations } from "@/lib/essay/picture-panel";
-import { adminLeakOn, dedupeOn, finalReviewOn, leanWriteOn, evidenceSlotsOn, formRequirementsOn, planCitationsOn, qualityFixesOn, boxLengthOn, rubricCheckOn, sourceRetryOn, stepOrderOn, tableFormOn, unverifiedMarkOn, writerGeneralKnowledgeOn } from "@/lib/essay/quality-flags";
+import { adminLeakOn, dedupeOn, finalReviewOn, leanWriteOn, evidenceSlotsOn, formRequirementsOn, planCitationsOn, qualityFixesOn, boxLengthOn, rubricCheckOn, sourceRetryOn, stepOrderOn, tableFormOn, unverifiedMarkOn, visualPhotoOn, writerGeneralKnowledgeOn } from "@/lib/essay/quality-flags";
 import { stripPlanCitations } from "@/lib/essay/plan-citations";
 import { blankInventedChatLog, isAiChatRecordLabel, isActionLogLabel, blankOveruseRepairText, countBlanks, findOwnActivitySentences, isOwnRecordStep, ownActivityRepairText, removeOwnActivitySentences } from "@/lib/essay/own-activity";
 import { findRefusalSentences, refusalRepairText } from "@/lib/essay/refusal";
+import { blockedStepContent, isPlaceholderStep } from "@/lib/essay/placeholder-step";
+import { itemShareNote } from "@/lib/essay/item-share";
+import { itemBoxPlan } from "@/lib/essay/box-pct";
+import { normalizeBlankInstructions } from "@/lib/essay/blank-instruction";
+import { assignWorks, distinctWorkCount, distinctWorkLine } from "@/lib/essay/distinct-works";
 import { renumberAcrossSections } from "@/lib/essay/section-citations";
 import { countEvidenceItems, evidenceItemsRepairText, evidenceSectionText, evidenceWritingBlock, findSourceSubjectSentences, findUsePlanSentences, sourceSubjectRepairText, evidenceDepthOn, thinEvidenceItems, thinEvidenceRepairText, usePlanRepairText } from "@/lib/essay/evidence-items";
 import { allCompoundItemsByStep, compoundItemBlock, compoundRepairText, missingParts, sectionTextFor } from "@/lib/essay/compound-items";
-import { tableSpecs, tableFormBlock, tableStepLine, tableFormRepairText } from "@/lib/essay/table-form";
+import { tableSpecs, tableFormBlock, tableGroups, tableGroupBlock, groupsOutsideTables, tableStepLine, tableFormRepairText } from "@/lib/essay/table-form";
 import { stripAdminLeak, isScoringStep } from "@/lib/essay/admin-leak";
 import { leanWritePrompt } from "@/lib/essay/lean-write";
 import { isInterviewStep, reportLikeAnswers, interviewVoiceRepairText, interviewVoiceOn } from "@/lib/essay/interview-voice";
@@ -187,6 +194,7 @@ import { rewriteUnquoted, findQuoteResidue, stripQuotesWhere } from "@/lib/gemin
 import { postprocessStyle, STYLE_POSTPROCESS_FLAGS } from "@/lib/gemini/style-postprocess";
 import { selectFromCandidates, type HistoryEntry } from "@/lib/selection/score";
 import { selectSubjectForTask, type SelectedSubject } from "@/lib/selection/subject-selection";
+import { hasCandidateStep } from "@/lib/selection/selection-need";
 import type { ClaimCheckSummary, CoreTaskInfo, EssayResult, InsufficientDataResult, SourceRef } from "@/types/task";
 
 // 기획서 5-1: 완성 원고 경로는 그라운딩 켠 상태로 마크다운을 바로 받는다.
@@ -391,7 +399,8 @@ const PLACEHOLDER_PATTERN = /\[(?!\d+\])[^\]]*\]/g;
 // 대신 대괄호로 감싼 인용 등)은 대괄호만 벗겨내고 내용은 살린다.
 function cleanStrayBrackets(content: string): string {
   // 코드 펜스 안의 리스트 `[ ]`·들여쓰기는 코드의 일부다(2026-11-23 정보) — 펜스 밖만 정리한다.
-  return mapOutsideCodeFences(content, cleanStrayBracketsProse);
+  // 빈칸 뒤 "…에 적는다" 같은 작성 안내는 빈칸이 값인 문장으로 바꾼다(blank-instruction.ts).
+  return mapOutsideCodeFences(content, (prose) => normalizeBlankInstructions(cleanStrayBracketsProse(prose)));
 }
 
 function cleanStrayBracketsProse(content: string): string {
@@ -658,6 +667,8 @@ function lengthCtxOf(core: CoreTaskInfo, elements: CoreTaskInfo["task_elements"]
     siblings: elements.map((e) => ({ label: e.label, description: e.description })),
     notice: core.notice_text,
     elements: core.task_elements,
+    formBoxes: core.form_boxes,
+    english: currentOutputLang() === "en",
   };
 }
 
@@ -692,7 +703,13 @@ ${input.previousOutputText}
   const tables = tablesFor(input, elements);
   const tableLabels = new Set(tables.map((t) => t.label));
   if (tables.length) console.log(`[generateEssay] 표 양식 칸: ${tables.map((t) => `"${t.label}"(열 ${t.columns.length}개)`).join(", ")}`);
-  const newspaperEls = elements.filter((el) => inferDeliverableForm(el) === "newspaper" && (el.required_items?.length ?? 0) >= 1);
+  // 칸 목록이 없어도 단계 설명이 "신문을 만든다"고 직접 말하면 신문 형식(제호·머리기사·시각 자료 안내)을 준다 — 2026-11-30 실제 사용자 "역사신문 만들기"는 칸이 없어 이 블록을 통째로 못 받았고
+    // 결과물에 제호·사진 자리 안내가 없었다. "신문 기사 스크랩"처럼 신문을 자료로 쓰는 단계는 설명에 "신문을 만든다"가 없어 걸리지 않는다. NEWSPAPER_NO_ITEMS=legacy로 끈다.
+  const newspaperEls = elements.filter(
+    (el) =>
+      inferDeliverableForm(el) === "newspaper" &&
+      ((el.required_items?.length ?? 0) >= 1 || (process.env.NEWSPAPER_NO_ITEMS !== "legacy" && describesMakingNewspaper(el.description)))
+  );
   // 신문 단계는 구조화 블록에서 뺀다 — 두 블록이 정반대를 말한다(실측 2026-11-01 프롬프트 검사):
   //   신문:   "항목 이름을 그대로 소제목으로 쓰지 말고 기사다운 헤드라인을 붙일 것"
   //   구조화: "각 항목을 정확히 \"### <항목명>\" 소제목으로, 항목명은 글자 그대로"
@@ -833,7 +850,12 @@ ${input.previousOutputText}
   // 문제마다 답을 적는 답안지(문제 1…N)는 항목 줄을 "구체적으로 길게" 쓰라고 하면 독음·한자쓰기 칸에까지 해설이 붙는다(한문-01 실측 2026-11-21) — 그 단계의 항목 줄만 답만 쓰게 한다.
   const answerSheetLabels = new Set(elements.filter((el) => lengthRoleOf(el, formCtx) === "qa_list").map((el) => el.label));
   const answerSheetOnly = answerSheetLabels.size > 0 && compoundAll.length > 0 && compoundAll.every((it) => (it.owner ? answerSheetLabels.has(it.owner) : answerSheetLabels.size === elements.length));
-  const compoundBlock = compoundItemBlock(compoundAll, elements.length > 1, answerSheetOnly && process.env.ANSWER_SHEET_RULES !== "off");
+  const compoundBlock = compoundItemBlock(
+    compoundAll,
+    elements.length > 1,
+    answerSheetOnly && process.env.ANSWER_SHEET_RULES !== "off",
+    formRequirementsOn() && elements.some((el) => hasSizeLimit(requirementsForElement(el, input.coreTaskInfo.requirements, input.coreTaskInfo.writing_guide, elements.map((e) => e.label))))
+  );
   // 안내문이 다룰 기간을 못 박은 과제(역사 신문 등)는 그 시점에서 쓰는 글이다 — 뒤에 일어난 일을 알 수 없다.
   const timeRange = findTimeRange([
     ...input.coreTaskInfo.requirements,
@@ -866,7 +888,7 @@ ${input.previousOutputText}
   // 양식이 **표**인 칸은 열 이름을 소제목으로 풀어 쓰면 안 된다(table-form.ts). 실측 2026-11-11:
   // 수학 "분석적 채점 기준표"가 "### 문항 번호 / ### 평가 요소 …" 소제목 다섯 개로, 사회 "사례 분석표"가
   // 소제목 열 개의 산문 3,000자로 나왔다 — 학생이 종이 표에 옮길 수 없다.
-  const tableBlock = tableFormBlock(tables);
+  const tableBlock = tableFormBlock(tables, visualPhotoOn() && input.coreTaskInfo.has_visual_material === true && (input.noticeImages?.length ?? 0) > 0) + tableGroupBlock(groupsOutsideTables(tableGroups(input.coreTaskInfo.writing_guide), tables));
   const dataTableBlock = qualityFixesOn()
     ? dataTableInstruction(elements.filter((el) => needsDataTable(el, input.coreTaskInfo.requirements, input.coreTaskInfo.writing_guide, elements.length === 1, elements)).map((el) => el.label))
     : "";
@@ -931,10 +953,14 @@ ${input.previousOutputText}
         .map(
           (el) =>
             `- "${el.label}" 단계의 필수 항목(이 순서대로): ${el.required_items!.join(" → ")}` +
-            (!fixes || sceneEls.includes(el) ? "" : answerSheetEls.includes(el) ? `\n  이 단계는 문제마다 답을 적는 답안지다. 문제마다 요구된 답을 쓴다(문제가 요구하지 않은 해설·배경은 덧붙이지 말 것. 이 설명을 소제목에 적지 말 것).` : reportEls.includes(el) ? `\n  이 단계는 제출용 글이다. 항목마다 문단으로 쓴다(이 설명을 소제목에 적지 말 것).` : `\n  이 단계는 조사 자료다. 항목마다 사실을 정리한다(이 설명을 소제목에 적지 말 것).`)
+            (!fixes || sceneEls.includes(el) ? "" : answerSheetEls.includes(el) ? `\n  이 단계는 문제마다 답을 적는 답안지다. 문제마다 요구된 답을 쓴다(문제가 요구하지 않은 해설·배경은 덧붙이지 말 것. 이 설명을 소제목에 적지 말 것).` : reportEls.includes(el) ? `\n  이 단계는 제출용 글이다. 항목마다 문단으로 쓴다(이 설명을 소제목에 적지 말 것).${itemShareNote(el.required_items, { boxes: input.coreTaskInfo.form_boxes, requirements: input.coreTaskInfo.requirements, boxLimited: formRequirementsOn() && hasSizeLimit(requirementsForElement(el, input.coreTaskInfo.requirements, input.coreTaskInfo.writing_guide, elements.map((e) => e.label))) })}` : `\n  이 단계는 조사 자료다. 항목마다 사실을 정리한다(이 설명을 소제목에 적지 말 것).`)
         )
         .join("\n") +
-      (materialEls.length ? `\n${RESEARCH_MATERIAL_RULES}` : "") +
+      (materialEls.length
+        ? `\n${researchMaterialRules(
+            materialEls.some((el) => isNoteStyleMaterial(el, [input.coreTaskInfo.writing_guide, ...input.coreTaskInfo.requirements])) ? "notes" : "prose"
+          )}`
+        : "") +
       (reportEls.some((el) => !answerSheetEls.includes(el)) ? `\n${REPORT_SECTION_RULES}` : "") +
       "\n"
     : "";
@@ -1002,7 +1028,7 @@ ${fixes ? writingGuideBlock(guideText) : ""}${defaultLengthBlock}${boxBlock}${fo
 ${(notes?.book ?? input.presetBook) ? `[처방/추천할 책이 이미 정해짐 — 반드시 그대로 따를 것] 책을 언급/추천/처방하는 단계에서는 반드시 다음 책을 그대로 쓸 것: 『${(notes?.book ?? input.presetBook)!.title}』${(notes?.book ?? input.presetBook)!.author ? ` (저자: ${(notes?.book ?? input.presetBook)!.author})` : ""}. 이미 주제 적합성과 추천 다양성을 함께 고려해 선택된 책이니 다른 책으로 바꾸지 말 것.` : ""}
 ${input.avoidanceInstruction ? `[다양성 확보를 위한 회피 지시 — 반드시 반영할 것]\n${input.avoidanceInstruction}` : ""}
 ${input.recentBookGuidance && !input.presetBook ? `\n${input.recentBookGuidance}\n` : ""}
-${input.presetSubject?.additional?.length ? `\n[이미 정해진 다룰 대상 — 반드시 그대로 따를 것] 이 과제에서 다룰 대상은 서로 다른 ${1 + input.presetSubject.additional.length}개로, ${[input.presetSubject.name, ...input.presetSubject.additional].join(", ")}이다(조건 검증과 다양성을 함께 고려해 이미 선정됨). 이름은 이 표기 그대로만 쓰고, **모든 단계에서 이 같은 대상들**을 쓸 것(단계마다 다른 대상으로 바꾸거나 한 대상을 둘로 쪼개 쓰지 말 것). 안내문이 대상마다 따로 쓰라고 하면 위 순서대로 하나씩 맡긴다(예: 첫째 대상은 앞의 것, 둘째 대상은 뒤의 것). confirmed_subject는 첫째 대상이다.\n` : input.presetSubject ? `\n[이미 정해진 다룰 대상 — 반드시 그대로 따를 것] 이 과제에서 다룰 대상은 ${input.presetSubject.name}${input.presetSubject.userSpecified ? " (학생이 직접 지정함)" : " (조건 검증과 다양성을 함께 고려해 이미 선정됨)"}이다. 이 줄의 괄호 설명과 「」·"" 같은 표시는 이 지시문의 것이니 글에 옮겨 적지 말 것. 이름은 이 표기 그대로만 쓰고(다른 음역·표기 금지${englishNameNote}), 대상을 선정한 이유를 쓰는 단계를 포함해 모든 단계를 이 대상 기준으로 쓰고, 다른 대상으로 바꾸거나 다른 후보를 함께 다루지 말 것. confirmed_subject도 이 대상이다.\n` : input.recentSubjectGuidance && !input.presetBook ? `\n${input.recentSubjectGuidance}\n` : ""}
+${input.presetSubject?.additional?.length ? `\n[이미 정해진 다룰 대상 — 반드시 그대로 따를 것] 이 과제에서 다룰 대상은 서로 다른 ${1 + input.presetSubject.additional.length}개로, ${[input.presetSubject.name, ...input.presetSubject.additional].join(", ")}이다(조건 검증과 다양성을 함께 고려해 이미 선정됨). 이름은 이 표기 그대로만 쓰고, **모든 단계에서 이 같은 대상들**을 쓸 것(단계마다 다른 대상으로 바꾸거나 한 대상을 둘로 쪼개 쓰지 말 것). 안내문이 대상마다 따로 쓰라고 하면 위 순서대로 하나씩 맡긴다(예: 첫째 대상은 앞의 것, 둘째 대상은 뒤의 것). confirmed_subject는 첫째 대상이다.\n` : input.presetSubject ? `\n[이미 정해진 다룰 대상 — 반드시 그대로 따를 것] 이 과제에서 다룰 대상은 ${input.presetSubject.name}${input.presetSubject.userSpecified ? " (학생이 직접 지정함)" : " (조건 검증과 다양성을 함께 고려해 이미 선정됨)"}이다. 이 줄의 괄호 설명과 「」·"" 같은 표시는 이 지시문의 것이니 글에 옮겨 적지 말 것. 이름은 이 표기 그대로만 쓰고(다른 음역·표기 금지${englishNameNote}), 대상을 선정한 이유를 쓰는 단계를 포함해 모든 단계를 이 대상 기준으로 쓰고, 다른 대상으로 바꾸거나 다른 후보를 함께 다루지 말 것.${hasCandidateStep(input.coreTaskInfo) ? " 단, 안내문이 후보 여러 개를 먼저 정하라는 단계(예: 후보 3개 선정)가 있으면 그 단계에서만 이 대상을 후보 중 하나로 넣고 나머지 후보도 같은 종류의 실제 대상으로 함께 적은 뒤 최종으로 이 대상을 고른다고 쓴다." : ""} confirmed_subject도 이 대상이다.\n` : input.recentSubjectGuidance && !input.presetBook ? `\n${input.recentSubjectGuidance}\n` : ""}
 ${input.personalization ? `[학생 개인화 정보 — 자연스럽게 녹여낼 것]\n${input.personalization}` : ""}
 ${input.revisionInstructions ? `[재생성 요청 — 학생이 이전 결과물에 만족하지 못해 다시 요청함. 아래 방향을 반드시 반영해 새로 작성할 것]\n${input.revisionInstructions}` : ""}
 
@@ -1228,7 +1254,11 @@ ${
       return null;
     }
     console.log(`[generateEssay] 책 후보(검색 없이 제안): ${JSON.stringify(parsed.candidates.map((c) => c.title))}`);
-    return pickBookFromCandidates(input, parsed.candidates);
+    // 모르는 책을 얼버무린 후보("…번역본(…설명서류)", "…(또는 …교양서)")는 뺀다 — 남는 게 없으면 검색 기반 선정으로 넘어간다(book-title.ts).
+    const real = parsed.candidates.filter((c) => !looksHedgedBookTitle(c.title));
+    if (real.length < parsed.candidates.length) console.warn(`[generateEssay] 얼버무린 책 후보 ${parsed.candidates.length - real.length}개 제외: ${JSON.stringify(parsed.candidates.filter((c) => looksHedgedBookTitle(c.title)).map((c) => c.title))}`);
+    if (real.length === 0) return null;
+    return pickBookFromCandidates(input, real);
   } catch (err) {
     console.error("[generateEssay] 빠른 책 후보 제안 실패(검색 기반 선정으로 폴백)", err);
     return null;
@@ -1383,6 +1413,7 @@ export function researchForTask(input: GenerateEssayInput, elements: CoreTaskInf
 }
 
 async function researchOnce(input: GenerateEssayInput, elements: CoreTaskInfo["task_elements"]): Promise<ResearchNotes | null> {
+  const workCount = distinctWorkCount([...input.coreTaskInfo.requirements, ...input.coreTaskInfo.task_elements.map((e) => e.description)]);
   const items = elements
     .map((e) => `- "${e.label}": ${e.description}${e.required_items?.length ? ` (다룰 항목: ${e.required_items.join(" / ")})` : ""}`)
     .join("\n");
@@ -1436,7 +1467,7 @@ ${bookBlock}${input.presetSubject ? `[다룰 대상 — 이 대상만 조사할 
 - 고등학교 교과서·수업에서 다루는 수준의 사실을 고를 것. 대학 교재 수준의 이론·수치(예: 반응 엔탈피 값, 전문 학술 용어)는 안내문이 요구하지 않으면 담지 말 것.`
       : ""
   }
-- 검색으로 확인한 사실만 쓴다. 사실 10~14개를, 위 각 단계·항목마다 최소 2개씩 고르게 담을 것.${evidenceBlock ? "" : " 논설·토론이면 찬성·반대 양쪽 근거를 함께 담을 것."}
+- 검색으로 확인한 사실만 쓴다. 사실 10~14개를, 위 각 단계·항목마다 최소 2개씩 고르게 담을 것.${evidenceBlock ? "" : " 논설·토론이면 찬성·반대 양쪽 근거를 함께 담을 것."}${workCount > 0 ? `\n- 이 과제는 작품 ${workCount}개를 골라 차시마다 각각 쓴다. 그 책에 **실제로 수록된 작품의 제목 ${workCount}개 이상**을 서로 다른 사실로 담고(출처 페이지에 적힌 제목만), 작품 제목은 「」로 감쌀 것.` : ""}
 - 각 사실은 한국어 한 문장으로, 연도·수치·이름 같은 확인 가능한 값을 포함한다. 출처에 없는 값은 쓰지 않는다.${
     qualityFixesOn()
       ? `
@@ -1444,7 +1475,7 @@ ${bookBlock}${input.presetSubject ? `[다룰 대상 — 이 대상만 조사할 
 - 사실 문장은 사실 자체를 평서문으로 쓴다("1769년 제임스 와트가 증기기관을 개량했다."). "이 글은 ~라고 지적한다", "해당 기사에서 인용되었다", "~라고 보고하고 있다"처럼 출처를 주어로 쓰지 말고, 괄호 속 해석·평가를 덧붙이지 말 것.`
       : ""
   }
-${researchFocusLine(input.coreTaskInfo.provided_materials)}- **검색어는 그 주제를 다루는 자료가 실제로 쓰인 언어로 쓴다.** 한국의 역사·사회·인물·제도·지역을 다루는 과제면 **한국어로 검색**하고 우리나라 기관·교과 자료(국사편찬위원회·국가기록원·우리역사넷·공공 통계 등)를 먼저 찾는다. 영어로 검색하면 한국사 사실이 거의 안 걸리고(실측 2026-11-09: 한국사 신문에서 영어 검색만 해 사실 4개·출처 1개로 끝났다) 학생이 확인하기 어려운 외국 자료가 출처가 된다. 과제를 영어로 써야 하거나 대상이 외국 제품·인물·기관이면 그 언어로 검색한다.
+${researchFocusLine(input.coreTaskInfo.provided_materials)}- **검색어는 그 주제를 다루는 자료가 실제로 쓰인 언어로 쓴다.** 한국의 역사·사회·인물·제도·지역을 다루는 과제면 **한국어로 검색**하고 우리나라 기관·교과 자료(국사편찬위원회·국가기록원·우리역사넷·공공 통계 등)를 먼저 찾는다. 영어로 검색하면 한국사 사실이 거의 안 걸리고(실측 2026-11-09: 한국사 신문에서 영어 검색만 해 사실 4개·출처 1개로 끝났다) 학생이 확인하기 어려운 외국 자료가 출처가 된다. 과제를 영어로 써야 하거나 대상이 외국 제품·인물·기관이면 그 언어로 검색한다.${currentOutputLang() === "en" && process.env.EN_SEARCH_LANG !== "off" ? " **이 결과물은 영어로 제출한다** — 영어 검색어와 영어 자료(해외 공공기관·학술·공식 문서)를 우선하고, 한국어 검색어·한국어 자료는 주제가 한국 고유일 때만 쓴다(영어 화면 사용자가 읽을 수 없는 출처가 된다)." : ""}
 - 같은 사실을 중복하지 말고, 서로 다른 신뢰도 높은 페이지(공식 기관·원문·신뢰 매체 우선)에서 고른다. 위키형·블로그·동영상은 다른 근거가 없을 때만.
 - 기관·포털의 첫 화면 주소(예: https://www.me.go.kr/ , .../main.do)는 근거가 될 수 없다. 그 사실이 실제로 적힌 보도자료·통계표·기사 페이지의 주소를 쓸 것.
 - url은 검색 중 실제로 열어 본 페이지 주소여야 하고, title은 그 페이지 제목이다.${grouped ? " 같은 페이지에서 나온 사실은 한 항목의 facts에 모아 url과 title을 한 번만 쓴다." : ""}
@@ -1683,6 +1714,17 @@ async function generateOnce(
       })
     : buildPrompt(input, elements, notes);
   if (lean) console.log(`[generateEssay] 얇은 경로(안내문 사진 ${input.noticeImages?.length}장, 프롬프트 ${prompt.length}자 — 기본 경로는 보통 1만자 이상)`);
+  // 안내문에 그림·표가 실려 있으면(analyze:boxes의 visuals) 기본 경로의 글쓰기 호출에 사진을 함께 준다 — 요약은 그림을 글로 옮기지 못한다(quality-flags.ts visualPhotoOn).
+  // 프롬프트는 그대로이고 사진과 한 줄만 더한다. 얇은 경로는 이미 사진을 주므로 겹치지 않는다.
+  const visualPhotos = !lean && visualPhotoOn() && input.coreTaskInfo.has_visual_material === true ? (input.noticeImages ?? []) : [];
+  if (visualPhotos.length > 0) console.log(`[generateEssay] 시각 자료가 있는 안내문 — 글쓰기 호출에 안내문 사진 ${visualPhotos.length}장을 함께 줌`);
+  const withPhotos = (text: string): string | ({ image: { base64: string; mimeType: string } } | { text: string })[] =>
+    visualPhotos.length === 0
+      ? text
+      : [
+          ...visualPhotos.map((im) => ({ image: im })),
+          { text: `${text}\n\n【첨부 사진】 사진은 학생이 받은 안내문이다. 안내문의 그림·표·도표는 위 요약보다 사진이 정확하다 — 설명이 요약과 사진에서 다르면 사진을 따르고, 사진에 보이는 값·방향·이름을 바꾸지 말 것.` },
+        ];
   if (process.env.LOG_PROMPTS === "1") console.log("[generateEssay] prompt:\n" + prompt); // 학생 입력이 섞여 있어 기본은 남기지 않는다
 
   let validatedSources: SourceRef[];
@@ -1713,9 +1755,9 @@ async function generateOnce(
           generate({
             label: "generateEssay:write",
             role: "write",
-            prompt: `${prompt}
+            prompt: withPhotos(`${prompt}
 
-${itemWriteInstruction(labels[0], group, all, i === 0, stepTarget)}`,
+${itemWriteInstruction(labels[0], group, all, i === 0, stepTarget)}`),
             effort: writeEffort(),
           })
         )
@@ -1755,6 +1797,19 @@ ${itemWriteInstruction(labels[0], group, all, i === 0, stepTarget)}`,
         const el = elements.find((e) => e.label === l);
         return el ? (effectiveTarget(el, guideCtx) ?? undefined) : undefined;
       };
+      // 안내문이 "작품 N개를 골라 각각"이라고 하면 차시마다 서로 다른 작품을 미리 배정한다 — 단계들이 동시에 쓰이면 서로의 선택을 못 봐 셋 다 같은 작품을 골랐다(distinct-works.ts, DISTINCT_WORKS=off).
+      const workPlan = assignWorks(
+        labels,
+        distinctWorkCount([...input.coreTaskInfo.requirements, ...input.coreTaskInfo.task_elements.map((e) => e.description)]),
+        input.instructions ? [input.instructions] : [],
+        notes.facts.map((f) => f.fact)
+      );
+      if (workPlan.size > 0) console.log(`[generateEssay] 차시별 작품 배정: ${[...workPlan.entries()].map(([l, w]) => `${l}=${w}`).join(" / ")}`);
+      // 자료 수집류(문단형)만 항목별 몫을 알려 준다 — 메모형(불릿)과 보고서형은 해당 없음(parallel-write.ts materialShareLine).
+      const materialItemCount = (l: string): number => {
+        const el = elements.find((e) => e.label === l);
+        return el && el.items_format === "sections" && isResearchMaterialStep(el) && !isNoteStyleMaterial(el, [input.coreTaskInfo.writing_guide, ...input.coreTaskInfo.requirements]) ? (el.required_items?.length ?? 0) : 0;
+      };
       const byLabel = new Map<string, Awaited<ReturnType<typeof generate>>>();
       const done: { label: string; content: string }[] = [];
       for (const wave of waves) {
@@ -1765,9 +1820,9 @@ ${itemWriteInstruction(labels[0], group, all, i === 0, stepTarget)}`,
             generate({
               label: "generateEssay:write",
               role: "write",
-              prompt: `${prompt}
+              prompt: withPhotos(`${prompt}
 
-${parallelWriteInstruction(l, labels, l === labels[0], targetOf(l))}\n${tableStepLine(l, tables)}${prev ? `\n\n${prev}` : ""}`,
+${parallelWriteInstruction(l, labels, l === labels[0], targetOf(l), materialItemCount(l))}\n${tableStepLine(l, tables, visualPhotos.length > 0)}${workPlan.size ? `\n${distinctWorkLine(l, workPlan)}` : ""}${prev ? `\n\n${prev}` : ""}`),
               effort: writeEffort(),
             })
           )
@@ -1786,7 +1841,7 @@ ${parallelWriteInstruction(l, labels, l === labels[0], targetOf(l))}\n${tableSte
           // 얇은 경로는 안내문 사진을 작성자에게 직접 준다 — 요약을 거치지 않는 유일한 경로다.
           prompt: lean
             ? [...(input.noticeImages ?? []).map((im) => ({ image: im })), { text: prompt }]
-            : prompt,
+            : withPhotos(prompt),
           effort: writeEffort(),
         }),
       ];
@@ -2469,7 +2524,7 @@ async function generateEssayImpl(
       .filter((el) => !el.target_length)
       .map((el) => {
         const plan = planLength(el, lengthCtxOf(input.coreTaskInfo));
-        const boxMin = taskBoxLengths(elements, input.coreTaskInfo).find((x) => x.label === el.label)?.min ?? 0;
+        const boxMin = taskBoxLengths(elements, input.coreTaskInfo).find((x) => x.label === el.label)?.min ?? itemBoxPlan(el.required_items, input.coreTaskInfo.form_boxes)?.min ?? 0;
         // 바닥은 역할 목표 최소값의 절반, 천장은 **최대값의 1.4배**(그 아래는 손대지 않는다 — 점수가 길이를
         // 따라가지 않으므로 어설픈 줄이기는 시간만 쓴다). 줄일 때 말해 줄 목표는 역할 최대값 그대로다.
         return [
@@ -2588,7 +2643,7 @@ async function generateEssayImpl(
         insufficientReasons: [],
         sections: attempt.sections.map((s) =>
           blockedLabels.includes(s.label)
-            ? { ...s, content: `[직접 작성: 이 부분은 시험 당일 제시되는 자료가 있어야 답할 수 있어요 — ${reasons.find((r) => r.startsWith(`${s.label}:`))?.slice(s.label.length + 1).trim() ?? "자료 필요"}]` }
+            ? { ...s, content: blockedStepContent(elements.find((e) => e.label === s.label)?.required_items, reasons.find((r) => r.startsWith(`${s.label}:`))?.slice(s.label.length + 1).trim() ?? "자료 필요") }
             : s
         ),
       };
@@ -3000,8 +3055,11 @@ async function generateEssayImpl(
     const sharedPage = newspaperSectionLabels(input.coreTaskInfo.topic, elements.map((e) => ({ label: e.label, description: e.description })));
     // 분석이 같은 산출물을 두 단계로 쪼개 놓은 경우도 한 지면으로 본다 — 이름으로는 가릴 수 없어 글로 판정한다.
     // 실측(2026-11-10, 국어 발표): "스토리보드"와 "발표용 그림 자료"가 따로 생겨 되풀이가 8쌍이었고 전부 그 둘 사이였다.
+    // 자료 수집 같은 재료 단계는 뒤 단계(신문 등)가 **그것을 바탕으로** 쓰는 별개 제출물이라 사실이 겹치는 것이 자연스럽다 — 한 산출물의 쪼개짐으로 보지 않는다.
+    // 실측(2026-11-25, 인권 저널 3회): "신문 ↔ 자료 수집"으로 잘못 묶여 신문 문장 6개가 지워지고 기사 두 칸이 각주만 남았다. 빈칸 표시([직접 작성…])도 같은 이유로 되풀이 판정에서 뺀다(repetition.ts).
+    const materialLabels = new Set(elements.filter((e) => isResearchMaterialStep(e)).map((e) => e.label));
     const sections0 = attempt.sections.map((s) => ({ label: s.label, content: s.content }));
-    const dupSteps = duplicateStepLabels(sections0);
+    const dupSteps = duplicateStepLabels(sections0.filter((s) => !materialLabels.has(s.label)));
     if (dupSteps.length > 0) console.warn(`[generateEssay] 같은 산출물이 두 단계로 쪼개짐: ${dupSteps.join(" ↔ ")}`);
     const { sections: deduped, removed } = dropRepeatedSentences(sections0, [...new Set([...sharedPage, ...dupSteps])]);
     if (removed.length > 0) {
@@ -3572,7 +3630,7 @@ async function generateEssayImpl(
     const pending = checkLengthCompliance(attempt.sections, elements, lengthFloors);
     // 바닥(역할 목표의 절반) 미달도 예산을 무시한다 — 거의 빈 칸은 그 칸 점수를 통째로 잃는다.
     const hardMiss = pending.some((i) => !i.softOnly || i.floorOnly || i.ceilingOnly);
-    const remaining = overBudget("분량 보정", hardMiss ? "critical" : "optional") ? [] : pending;
+    const remaining = pending.length > 0 && overBudget("분량 보정", hardMiss ? "critical" : "optional") ? [] : pending;
     if (remaining.length > 0) {
       const adjusted = await Promise.all(
         attempt.sections.map(async (sec) => {
@@ -4877,6 +4935,8 @@ function checkLengthCompliance(
       // **칸이 통째로 없는 것**이 가장 비싼 실패다(그 칸 점수를 다 잃는다). 실측(2026-11-12): 신문 한 실행이
       // 네 칸 중 세 칸만 돌아와 8/11이 됐고(만평 누락), 다른 실행들은 만평 칸이 0자였다.
       // 없는 칸은 0자로 보고 바닥 미달로 올린다 — 그러면 아래 보완이 예산을 무시하고 그 칸만 다시 쓴다.
+      // 학생이 채울 빈칸뿐인 단계(자료가 없어 못 쓴 단계)는 "짧다"고 늘리지 않는다 — 늘리면 빈칸을 설명하는 군더더기 글이 된다(placeholder-step.ts).
+      if (sec && isPlaceholderStep(sec.content)) continue;
       const actual = sec ? countChars(sec.content, true) : 0;
       if (actual < f.floor) {
         issues.push({ label: el.label, actual, min: f.planned, max: 0, countsSpaces: true, floorOnly: true });

@@ -47,3 +47,16 @@ test("참고 목록에 적는 항목은 책 과제가 아니지만, 책이 글�
   for (const t of ["참고문헌(도서, 논문, 기사)을 정리한다.", "출처(도서, 신문기사, 누리집)를 밝힌다.", "사용한 도서와 자료의 출처를 적는다."]) assert.ok(!mentionsBookTask(t), t);
   for (const t of ["참고한 도서를 바탕으로 보고서를 작성한다.", "읽은 도서의 출처를 밝히고 줄거리를 요약한다.", "도서 정보를 기재하고 책의 내용을 요약한다."]) assert.ok(mentionsBookTask(t), t);
 });
+
+test("'추가 독서·조사를 권장'·'독서 자료를 확인'은 책 과제가 아니다 — 독후·책 이름이 함께 있으면 그대로 책 과제(2026-11-29 영국 A Level 과제)", () => {
+  assert.equal(mentionsBookTask("이해와 논거를 발전시키기 위해 추가 독서·조사를 하는 것이 권장됨"), false);
+  assert.equal(mentionsBookTask("각 군주에 대해 Teams에 게시된 추가 독서 자료를 확인할 것"), false);
+  assert.equal(mentionsBookTask("독서 활동을 바탕으로 독서 감상문을 쓴다"), true);
+  assert.equal(mentionsBookTask("읽은 책을 소개하고 추천하는 글을 쓴다"), true);
+  process.env.FURTHER_READING = "legacy";
+  try {
+    assert.equal(mentionsBookTask("추가 독서를 권장한다"), true);
+  } finally {
+    delete process.env.FURTHER_READING;
+  }
+});

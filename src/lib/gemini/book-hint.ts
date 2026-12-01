@@ -31,9 +31,15 @@ export function isReferenceListSentence(sentence: string): boolean {
 
 const SPLIT = /(?<=[.!?。])\s+|\n+/;
 
+// "추가 독서·조사를 권장", "독서 자료를 확인"은 읽을 거리를 더 보라는 말이지 책을 골라 쓰는 과제가 아니다.
+// 영국 A Level 여름 과제("Complete the reading … wider reading")가 분석에서 "추가 독서"로 옮겨져 책 후보 선정·서지 확인 28초와 한국 책 후보 3권이 붙었다(2026-11-29).
+// 독후·감상·책 이름이 함께 있으면 그대로 책 과제다. FURTHER_READING=legacy로 끈다.
+const FURTHER_READING = /추가\s*독서|독서\s*자료/g;
+
 /** 자료 출처 나열 문장을 뺀 나머지에서만 "책 과제인가"를 본다. */
 export function mentionsBookTask(text: string): boolean {
   if (!text) return false;
+  if (process.env.FURTHER_READING !== "legacy") text = text.replace(FURTHER_READING, " ");
   return text
     .split(SPLIT)
     .some((s) => s.trim() && !isSourceListSentence(s) && !(process.env.REFERENCE_BOOK_TASK !== "legacy" && isReferenceListSentence(s)) && BOOK_TASK_HINT_PATTERN.test(s));

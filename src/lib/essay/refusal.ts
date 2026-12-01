@@ -21,6 +21,12 @@ const REFUSE =
 const ADDRESSES_USER =
   /(?:보내|알려|올려|첨부해|제공해|입력해)\s*주(?:시면|시고|시기|세요|십시오)|드릴\s*수\s*있(?:습니다|다)|해\s*드리(?:겠|겠습니다|면)|도와\s*드리/;
 /**
+ * 영어 결과물에서 AI가 사용자에게 말을 거는 문장("Please provide a positive word limit so I can prepare the essay.", 2026-11-29 IB EE).
+ * 한국어 판과 달리 1인칭 에세이("I can't imagine")를 건드리지 않게 요청·충돌 표현만 좁게 본다.
+ */
+const ADDRESSES_USER_EN =
+  /\bplease\s+(?:provide|specify|clarify|confirm|let me know|share|send)\b|\bas an ai\b|\bthe\s+requirements?\s+(?:conflict|contradict)|\bso\s+(?:that\s+)?I\s+can\s+(?:prepare|write|complete|proceed)\b/i;
+/**
  * 자료가 없다는 서술. 단독으로는 거절이 아니다(연구 한계를 적는 문장일 수 있다).
  *
  * "원문이 없"처럼 **낱말이 바로 붙은 꼴만** 보다가 놓쳤다(실측 2026-11-09):
@@ -31,6 +37,16 @@ const NO_MATERIAL =
   /(?:제공|주어지|첨부|입력|확인)(?:되지|지)\s*않(?:아|았|은)|주어진\s*자료(?:에는|로는|만으로)|(?:자료|원문|기사|본문|출처|링크|사진|이미지)[^.\n]{0,20}(?:가|이|은|는|도)\s*없(?:어|다|으므로|으니|기)/;
 /** 과제 요건을 못 채웠다고 스스로 밝히는 문장. */
 const UNMET = /요건(?:을|이)\s*충족하지\s*않|조건(?:을|이)\s*충족하지\s*못|요구(?:를|사항을)\s*충족하지\s*않/;
+
+/**
+ * 우리 시스템의 시점에서 "안내문/제공된 정보에는 … 없다, 그래서 ~할 수 없다"고 말하는 문장(2026-12-01, 안내문 사진을 글쓰기 모델이 직접 읽는 경로 10종 시험:
+ * 과학 실험 단계 4곳에 "안내문에는 … 제시되어 있지 않아 색, 액성, pH를 확정할 수 없다."가 되풀이됐다). 학생이 "안내문에서 …을 확인했다"고 적는 행동 기록이나
+ * "제공된 자료에는 …이 없다"는 서술은 정상이라 **"…에는 … 없다"와 "~할 수 없다/채우지 않았다"가 한 문장에 짝으로 있을 때만** 본다. LEAK_CHECK=off로 끈다.
+ * (우리 프롬프트 낱말 — "사실 노트" 등 — 이 샌 것은 다시 쓰게 해도 되풀이돼서 prompt-leak.ts가 코드로 지운다.)
+ */
+const NOTICE_LACK = /(?:안내문|제공된\s*(?:정보|자료|내용)|주어진\s*(?:정보|조건))(?:에는|에서는|만으로는)[^.\n]{0,70}(?:없|않|못)/;
+const CANNOT_DECIDE = /(?:확정|판단|단정|특정|결정)할\s*수\s*없|(?:채우|쓰|적|만들|기입)지\s*않/;
+const leakCheckOn = () => process.env.LEAK_CHECK !== "off";
 
 const sentences = (content: string) =>
   content
@@ -54,8 +70,9 @@ export function findRefusalSentences(content: string): string[] {
   const SELF = /만들어\s*내지\s*않|지어내지\s*않|꾸미지\s*않/;
   return sentences(content).filter((s) => {
     if (/\[\d+\]/.test(s)) return false; // 각주가 달린 문장은 조사로 확인한 사실이다
-    if (ADDRESSES_USER.test(s)) return true; // 학생에게 말을 거는 문장은 그 자체로 제출 글에 있을 수 없다
+    if (ADDRESSES_USER.test(s) || ADDRESSES_USER_EN.test(s)) return true; // 학생에게 말을 거는 문장은 그 자체로 제출 글에 있을 수 없다
     if (SELF.test(s)) return true;
+    if (leakCheckOn() && NOTICE_LACK.test(s) && CANNOT_DECIDE.test(s)) return true;
     const lacks = NO_MATERIAL.test(s) || UNMET.test(s);
     if (!lacks) return false;
     return REFUSE.test(s) || UNMET.test(s) || /확인할\s*수\s*없|알\s*수\s*없/.test(s);

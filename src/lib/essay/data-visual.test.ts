@@ -110,3 +110,35 @@ test("괄호 안의 금지는 괄호 안 자료만 금지한다", () => {
   const p = visualPolicy(["그림이나 표를 반드시 넣는다(사진 출력 금지, 그림만으로 신문칸을 크게 채우지 말 것)."]);
   assert.deepEqual(p.banned, ["사진"]);
 });
+
+test("단계 이름이 모두 'STEP N'이어도 '표 또는 이미지로 증빙' 한 문장이 네 단계 전부에 표를 요구하지 않는다(2026-11-30 실제 사용자 과학 보고서)", () => {
+  const steps = [
+    { label: "STEP 1. 탐구 문제 인식 및 가설 설정", description: "탐구 질문과 가설을 쓴다." },
+    { label: "STEP 2. 데이터 수집 및 정리", description: "데이터를 수집해 정리한다." },
+    { label: "STEP 3. 자료 분석 및 해석", description: "경향성을 해석한다." },
+    { label: "STEP 4. 결론 도출 및 평가", description: "가설의 타당성을 판단한다." },
+  ];
+  const guide = "STEP 2는 활용한 웹사이트 및 출처, 데이터 측정 기간 및 지역, 수집 데이터 결과를 기록하고 표 또는 이미지로 증빙한다.";
+  const who = steps.filter((s) => needsDataTable(s, [], guide, false, steps)).map((s) => s.label);
+  assert.deepEqual(who, ["STEP 2. 데이터 수집 및 정리"]);
+  process.env.TABLE_LABEL_WORDS = "legacy";
+  try {
+    assert.equal(steps.filter((s) => needsDataTable(s, [], guide, false, steps)).length, 4);
+  } finally {
+    delete process.env.TABLE_LABEL_WORDS;
+  }
+  assert.match(dataTableInstruction(["STEP 2. 데이터 수집 및 정리"]), /\[직접 작성: 무엇\]/);
+});
+
+test("학생이 직접 채울 빈칸만 든 실험 결과표도 표로 본다 — 숫자를 요구해 올바른 표를 오판하고 보완을 돌리던 것(2026-12-02 과학-09)", () => {
+  const blanks = "| 구분 | A | B |\n| --- | --- | --- |\n| BTB | [직접 작성: A의 색] | [직접 작성: B의 색] |";
+  assert.equal(hasDataTable(blanks), true);
+  // 빈칸 표시도 숫자도 없는 가짜 표는 여전히 표가 아니다
+  assert.equal(hasDataTable("| 머리 |\n| --- |\n| 설명만 있음 |"), false);
+  process.env.TABLE_BLANK_OK = "off";
+  try {
+    assert.equal(hasDataTable(blanks), false);
+  } finally {
+    delete process.env.TABLE_BLANK_OK;
+  }
+});

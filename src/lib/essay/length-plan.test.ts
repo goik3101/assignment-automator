@@ -210,3 +210,39 @@ test("회고록·실험 절차는 작은 답이 아니다(표시 동작·다른 
   const lab = { label: "실험 1: 용액의 액성 판별하기", description: "A, B, C 스포이드에 표시하고 각 용액을 6홈판에 1mL씩 넣는다. 각 용액에 BTB 용액을 떨어뜨려 색을 관찰한다.", required_items: [] };
   assert.notEqual(planLength(lab as never, { requirements: [], labels: ["실험 1: 용액의 액성 판별하기"] } as never).role, "short_answer");
 });
+
+test("영어 결과물은 역할별 기본 분량을 2.5배로 키운다 — 한국어는 그대로(2026-11-27 영어 UI 논증 에세이가 한국어 상한에 갇힘)", () => {
+  const el = { label: "논증 에세이", description: "주장과 근거를 갖춘 논증 에세이를 작성한다." };
+  const ko = planLength(el);
+  const en = planLength(el, { english: true });
+  assert.equal(en.min, Math.round(ko.min * 2.5));
+  assert.equal(en.max, Math.round(ko.max * 2.5));
+  process.env.ENGLISH_PLAN_SCALE = "off";
+  try {
+    assert.equal(planLength(el, { english: true }).max, ko.max);
+  } finally {
+    delete process.env.ENGLISH_PLAN_SCALE;
+  }
+});
+
+test("쪽 분량: 타자로 쓰는 안내문이 '2쪽 이상'이면 그 환산이 분량이다 — 손글씨 평가·PAGE_LENGTH=off면 예전대로, 영어는 쪽당 1.7배(2026-11-29)", () => {
+  const els = [
+    { label: "탐구 보고서", description: "선정한 주제를 탐구하는 보고서." },
+    { label: "발표 자료(PPT)", description: "발표 자료." },
+  ];
+  const ctx = { requirements: ["보고서 분량은 2쪽(10포인트) 이상"], guide: "", labels: els.map((e) => e.label), elements: els.map((e) => ({ ...e, type: "text_submission" })) };
+  const p = planLength(els[0], ctx);
+  assert.deepEqual([p.min, p.max], [2000, 2600]);
+  assert.match(p.basis, /2쪽/);
+  assert.equal(effectiveTarget(els[0], ctx), 2300);
+  assert.deepEqual([planLength(els[0], { ...ctx, english: true }).min, planLength(els[0], { ...ctx, english: true }).max], [3400, 4420]);
+  // 교실에서 손으로 쓰는 평가면 시간이 상한이다
+  const hand = { ...ctx, notice: "수행평가는 수업 시간 45분 내에 작성한다. 시험 대형으로 착석." };
+  assert.notEqual(planLength(els[0], hand).max, 2600);
+  process.env.PAGE_LENGTH = "off";
+  try {
+    assert.notEqual(planLength(els[0], ctx).max, 2600);
+  } finally {
+    delete process.env.PAGE_LENGTH;
+  }
+});

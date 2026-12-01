@@ -24,7 +24,7 @@ const TAIL = "(이내|이하|이상|내외|정도|안팎|가량|분량|정도의
 // 원고지: "원고지 5매", "200자 원고지 4매 이상"
 const MANUSCRIPT = new RegExp(`원고지\\s*(${NUM})(?:\\s*[~∼–-]\\s*(${NUM}))?\\s*매\\s*${TAIL}`);
 // 쪽·페이지는 단위만으로 쪽수다. 장은 A4·용지·편지지처럼 종이임을 알리는 말이 앞에 있을 때만("카드뉴스 6장"의 장은 쪽이 아니다).
-const PAGE_UNIT = new RegExp(`(?<![가-힣\\d])(${NUM})(?:\\s*[~∼–-]\\s*(${NUM}))?\\s*(?:쪽|페이지|page|pages|p)(?![가-힣a-z])\\s*${TAIL}`, "i");
+const PAGE_UNIT = new RegExp(`(?<![가-힣\\d])(${NUM})(?:\\s*[~∼–-]\\s*(${NUM}))?\\s*(?:쪽|페이지|page|pages)(?![가-힣a-z])(?:\\s*\\([^)]{0,14}\\))?\\s*${TAIL}`, "i");
 const PAGE_SHEET = new RegExp(`(?:A4|a4|용지|편지지|한글|워드|문서)\\s*(?:용지\\s*)?(${NUM})(?:\\s*[~∼–-]\\s*(${NUM}))?\\s*(?:장|매)(?![가-힣])\\s*${TAIL}`);
 // "한 장 분량"처럼 분량·이내·내외가 바로 붙은 한 장은 쪽으로 본다.
 const ONE_SHEET = new RegExp(`(?<![가-힣\\d])(한|두|세)\\s*장\\s*(분량|이내|내외|정도|안팎|짜리)`);
@@ -88,6 +88,14 @@ function findRaw(text: string): PageLength | null {
   return null;
 }
 
+const GENERIC_LAST = /^(?:자료|내용|활동|작성|과제|결과|글|계획)$/;
+/** 단계 이름의 마지막 낱말(괄호 설명 제외, 두 글자 이상, 흔한 낱말 제외). */
+function lastWord(label: string): string {
+  const w = label.replace(/\([^)]*\)/g, " ").trim().split(/\s+/).at(-1) ?? "";
+  const k = w.replace(/[^가-힣A-Za-z0-9]/g, "").toLowerCase();
+  return k.length >= 2 && !GENERIC_LAST.test(k) ? k : "";
+}
+
 const norm = (s: string) => s.replace(/[\s()\[\]{}<>"'`·・,.:;!?~\-–—/]/g, "").toLowerCase();
 
 /**
@@ -111,6 +119,8 @@ export function pageLengthForElement(
     if (labels.length <= 1) return p;
     const n = norm(s);
     if (mine.length >= 2 && n.includes(mine) && !others.some((o) => n.includes(o))) return p;
+    const key = lastWord(el.label);
+    if (key && n.includes(key) && !others.some((o) => n.includes(o)) && !labels.some((l) => l !== el.label && lastWord(l) && n.includes(lastWord(l)))) return p;
   }
   return null;
 }

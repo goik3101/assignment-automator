@@ -12,6 +12,19 @@
 
 const TRIM = (s: string) => s.replace(/^[\s·,、]+|[\s·,、]+$/g, "").trim();
 
+/**
+ * "어려움을 해결·보완할 수 있는 방법"의 "·"는 항목을 가르는 기호가 아니라 **한 서술어의 두 낱말**(해결하거나 보완할)이다.
+ * 가정-01(2026-11-27): "어려움을 해결: …", "보완할 수 있는 방법: …" 두 줄로 쪼개져 학생 글에 이 라벨이 찍혔다.
+ * 양쪽이 모두 동작 이름이고 오른쪽에 서술 어미(~할·~하는)가 바로 이어질 때만 막는다 — "목적·주제·예상 독자"는 그대로 나뉜다. VERB_PAIR=off로 끈다.
+ */
+const ACTION_STEM = /^(?:해결|보완|수정|개선|분석|평가|비교|정리|설명|탐구|조사|확인|점검|활용|적용|제시|검토|보강|발전|대체|예방|극복|대응|실천|해석|추론|판단|선택)$/;
+function isVerbPair(left: string, rest: string): boolean {
+  if (process.env.VERB_PAIR === "off") return false;
+  const l = /([가-힣]{2,3})$/.exec(left)?.[1];
+  const r = /^([가-힣]{2,3})(?:하|할|한|해|함|되|될|된)/.exec(rest)?.[1];
+  return !!l && !!r && ACTION_STEM.test(l) && ACTION_STEM.test(r);
+}
+
 /** 괄호 **밖**의 나열 기호에서만 나눈다 — 괄호 안의 "·"·","는 그 항목의 설명이지 항목을 가르는 기호가 아니다. */
 function splitOutsideParens(name: string): string[] {
   const out: string[] = [];
@@ -22,7 +35,7 @@ function splitOutsideParens(name: string): string[] {
     if (ch === "(" || ch === "（") depth++;
     else if (ch === ")" || ch === "）") depth = Math.max(0, depth - 1);
     const comma = ch === "," && /\s/.test(name[i + 1] ?? " ");
-    if (depth === 0 && (ch === "·" || ch === "・" || ch === "、" || comma)) {
+    if (depth === 0 && (ch === "·" || ch === "・" || ch === "、" || comma) && !((ch === "·" || ch === "・") && isVerbPair(cur, name.slice(i + 1)))) {
       out.push(cur);
       cur = "";
       continue;
@@ -107,7 +120,9 @@ export function compoundItems(names: string[]): CompoundItem[] {
  * `multiStep`이 참이면 주인이 있는 항목에 **그 단계 이름을 적어** 다른 단계가 가져가지 않게 한다.
  * 단계가 하나면 적을 필요가 없다(그 단계 것이 분명하다).
  */
-export function compoundItemBlock(items: CompoundItem[], multiStep = false, answerSheet = false): string {
+// boxLimited: 안내문이 양식 칸 크기(줄·문장 상한)를 정한 과제 — "구체적으로 길게"가 칸 크기와 부딪히므로 칸에 들어갈 길이로 말한다.
+// 실측(2026-11-26, 사회-03 사진 대조): 자료조사 칸이 크기 비슷한 다른 칸의 3~4배(376자) — 문장을 바꾸면 291자(−23%, 8회). COMPOUND_BOX=off로 끈다.
+export function compoundItemBlock(items: CompoundItem[], multiStep = false, answerSheet = false, boxLimited = false): string {
   if (items.length === 0) return "";
   const owned = multiStep && items.some((it) => it.owner);
   return (
@@ -125,7 +140,9 @@ export function compoundItemBlock(items: CompoundItem[], multiStep = false, answ
       .join("\n") +
     (answerSheet
       ? `\n각 줄에는 그 항목이 요구한 답만 쓴다(독음·한자처럼 값이 정해진 항목은 그 값만 적고 해설을 덧붙이지 말 것. 비워 두지는 말 것).\n`
-      : `\n각 줄의 내용은 한 문장으로 끝내지 말고 과제에 맞게 구체적으로 쓴다(이름만 적고 비워 두지 말 것).\n`)
+      : boxLimited && process.env.COMPOUND_BOX !== "off"
+        ? `\n각 줄은 양식 칸에 들어갈 만큼 한두 문장으로 쓴다(칸 크기를 넘기지 말 것. 이름만 적고 비워 두지는 말 것).\n`
+        : `\n각 줄의 내용은 한 문장으로 끝내지 말고 과제에 맞게 구체적으로 쓴다(이름만 적고 비워 두지 말 것).\n`)
   );
 }
 
@@ -174,7 +191,9 @@ export function compoundRepairText(name: string, parts: string[], missing: strin
 const ENUM_CLAUSE =
   /([^.。\n]{4,60}?)(?:을|를)\s*(?:각각\s*|구체적으로\s*|모두\s*)?(?:설정|구상|작성|기록|제시|정리|밝히|담|쓴다|써야|구분|나누)/g;
 /** 앞에 붙은 자리말("개요에는", "그에 맞게")을 뗀다. */
-const LEAD = /^(?:[가-힣A-Za-z0-9]+(?:\s+[가-힣A-Za-z0-9]+){0,2}\s*(?:에\s*대해|에\s*관해|에\s*대하여|을\s*위해)\s+|[가-힣A-Za-z0-9]+(?:에는|에서는|에게|에|게|서는|서|로는|로|고는|고|며)\s+)/;
+const LEAD = /^(?:[가-힣A-Za-z0-9]+(?:\s+[가-힣A-Za-z0-9]+){0,2}\s*(?:에\s*대해|에\s*관해|에\s*대하여|을\s*위해)\s+|[가-힣A-Za-z0-9]+(?:에는|에서는|에게|에|게|서는|서|로는|로|고는|고|며)\s+|[가-힣A-Za-z0-9]+\s*(?:을|를)\s*(?:기준으로|바탕으로|토대로)\s+)/;
+// "…을 기준으로"·"…을 바탕으로"도 자리말이다(2026-11-26 역사-04: "1950년을 기준으로 나이, 성별, 직업, 가족관계 등을 포함해 가상의 인물을 설정할 것"이
+// 항목 이름 "1950년을 기준으로 나이"가 되어 학생 글 첫 줄에 라벨로 찍혔다).
 
 function stripLead(part: string): string {
   let t = TRIM(part);
@@ -186,6 +205,8 @@ function stripLead(part: string): string {
   return t;
 }
 
+const CLAUSE_END = /(?:하고|하며|하여|해서|으며|이며|이고|되고|하면)$/;
+
 /** 안내문 문장에서 "A·B·C를 …한다" 꼴로 나열된 항목 이름을 찾는다. */
 export function compoundItemsFromText(texts: (string | undefined)[]): CompoundItem[] {
   const out: CompoundItem[] = [];
@@ -196,7 +217,9 @@ export function compoundItemsFromText(texts: (string | undefined)[]): CompoundIt
       const clause = TRIM(TRIM(m[1]).replace(/^(?:하고|하며|하여|해서|한\s*뒤|한\s*다음|그리고)[,\s]*/, ""));
       const raw = splitCompoundItem(clause);
       if (!raw) continue;
-      const parts = [stripLead(raw[0]), ...raw.slice(1).map(TRIM)].filter((p) => p.length >= 2);
+      // 마지막 조각에 "가족관계 등을 포함해 가상의 인물"처럼 나열 뒤 꼬리("등을 포함해 …")가 붙는다 — 이름만 남긴다.
+      const cutTail = (p: string) => TRIM(p.replace(/\s*등(?:을|를)?\s*(?:포함|비롯)[\s\S]*$/, ""));
+      const parts = [stripLead(raw[0]), ...raw.slice(1).map(TRIM)].map(cutTail).filter((p) => p.length >= 2);
       if (parts.length < 2) continue;
       const joined = parts.join("|");
       if (seen.has(joined)) continue;
@@ -204,6 +227,10 @@ export function compoundItemsFromText(texts: (string | undefined)[]): CompoundIt
       if (parts.some((p) => splitCompoundItem(p))) continue;
       // 조각이 항목 이름이라기엔 너무 길면 문장을 잘못 끊은 것이다 — 글에서 그 이름을 찾을 수 없어 헛보완만 부른다.
       if (parts.some((p) => p.length > 24)) continue;
+      // 서술어로 끝나는 조각("…를 사용하고"·"…를 선정하고")은 이름이 아니라 **절**이다 — 쉼표는 나열이 아니라 문장을 잇고 있다.
+      // 저장된 안내문 39종: 글에서 뽑은 나열 항목 9개 중 3개가 이 꼴이었고(책처방전 "1차시: 줄 쳐진 A4 용지를 사용하고·상황",
+      // 사회-02 "…주제를 선정하고·해당 주제를 선정한 이유"), 책처방전은 그 때문에 카드 첫 줄에 "1차시: 줄 쳐진 A4 용지를 사용하고:"가 찍혔다(18회 중 13회).
+      if (parts.some((p) => CLAUSE_END.test(p) || /차시\s*[:：]/.test(p))) continue;
       seen.add(joined);
       out.push({ name: parts.join("·"), parts });
     }

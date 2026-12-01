@@ -5,12 +5,14 @@
 import { inferDeliverableForm, isResearchMaterialStep } from "./deliverable.ts";
 import { qualityFixesOn, formRequirementsOn, lineLengthOn, lengthTargetOn, boxLengthOn, tableFormOn } from "./quality-flags.ts";
 import { pageLengthForElement } from "./page-length.ts";
+import { pageLengthOn } from "./quality-flags.ts";
 import { hasSizeLimit, isSceneLikeElement, isSceneListElement, requirementsForElement } from "./form-requirements.ts";
 import { boxLengths, isDrawingBox } from "./box-lines.ts";
-import { isTableForm, tableColumns, tableRowLabels, PER_CELL_MIN, PER_CELL_MAX, DEFAULT_ROWS } from "./table-form.ts";
+import { axisColumnCount, isTableForm, tableColumns, tableRowLabels, PER_CELL_MIN, PER_CELL_MAX, DEFAULT_ROWS } from "./table-form.ts";
 import { handwriteBudget, clampToHandwrite, stepHandwriteBudget } from "./handwrite-budget.ts";
 import { lengthFromAnalyzeOn, type LengthEstimate } from "./length-estimate.ts";
 import { newspaperSectionLabels } from "./deliverable.ts";
+import { itemBoxPlan, type FormBox } from "./box-pct.ts";
 
 export type LengthRole =
   | "material" // 항목별 조사 자료(소제목 구조)
@@ -62,6 +64,8 @@ export interface RoleCtx {
   notice?: string;
   /** 안내문의 모든 단계 — 글 단계들의 계획 총량을 맞추려면 형제 단계의 항목·유형까지 알아야 한다(planLength). */
   elements?: (PlanElement & { type?: string; target_length?: unknown })[];
+  /** 결과물을 영어로 쓴다(화면 언어 English) — 역할별 기본 글자 수는 한국어 기준이라 영어는 약 2.5배로 키운다(planLength). */
+  english?: boolean;
 }
 
 /**
@@ -181,7 +185,7 @@ function rolePlanLength(el: PlanElement, ctx?: RoleCtx): LengthPlan {
       return { role, min: 300, max: 500, basis: "짧은 서술형 답변" };
     case "material": {
       const n = Math.max(items, 2);
-      return { role, min: n * 160, max: n * 380, basis: `조사 항목 ${n}개 × 항목당 사실 2~4문장` };
+      return { role, min: n * 160, max: n * 380, basis: `조사 항목 ${n}개 × 항목당 사실 3~5문장` };
     }
     case "qa_list": {
       const n = Math.max(items, 2);
@@ -221,7 +225,7 @@ function rolePlanLength(el: PlanElement, ctx?: RoleCtx): LengthPlan {
       return { role, min: Math.min(n * 160, 1500), max: Math.min(n * 300, 2400), basis: `보고서 항목 ${n}개 × 항목당 대여섯 문장(한 단계 최대 2,400자)` };
     }
     case "table": {
-      const cols = Math.max(2, tableColumns(el, ctx?.guide).length);
+      const cols = Math.max(2, tableColumns(el, ctx?.guide).length - axisColumnCount(el, ctx?.guide));
       const rows = Math.max(1, tableRowLabels(el, ctx?.guide, ctx?.requirements ?? []).length || DEFAULT_ROWS);
       const cells = cols * rows;
       return { role, min: cells * PER_CELL_MIN, max: cells * PER_CELL_MAX, basis: `표 열 ${cols}개 × 줄 ${rows}개 = 칸 ${cells}개 × 칸마다 한두 문장` };
@@ -280,7 +284,37 @@ function rolePlanLength(el: PlanElement, ctx?: RoleCtx): LengthPlan {
 // 이미 한계가 정해져 있어 줄이지 않는다. LENGTH_TOTAL_CAP=off로 끈다.
 const TOTAL_CAP = 3500;
 
+/**
+ * 역할별 기본 분량(글자 수)은 한국어 기준이다. 영어로 쓰면 같은 내용이 약 2.5배 글자라(output-lang.ts ENGLISH_CHAR_RATIO) 그대로 두면 영어 에세이가 한국어 상한에 갇힌다.
+ * 2026-11-27 웹 안내문 4종(영어 UI): 논증 에세이 "서론 10~12줄·본문 3×15줄·결론 8줄"(약 650단어)이 426단어로, 대학 보고서가 270단어로 잘렸다. ENGLISH_PLAN_SCALE=off로 끈다.
+ */
+const EN_RATIO = 2.5;
+/** 영어 더블스페이스 한 쪽 ≈ 290단어 ≈ 1,700자(한국어 쪽당 1,000자 기준의 1.7배). */
+const EN_PAGE_RATIO = 1.7;
+
+/**
+ * 안내문이 "2쪽 이상"·"8-12 pages"처럼 **쪽**으로 분량을 정했고 교실에서 손으로 쓰는 평가가 아니면 그 환산 범위가 분량이다(page-length.ts).
+ * 왜(2026-11-29 웹에서 찾은 고교 수행평가 안내문 2종 모두 쪽 분량): 생활과과학 "보고서 2쪽(10포인트) 이상"인데 결과가 1,055자(약 0.5쪽)로 나와 채점 항목 하나를 놓친다.
+ * 예전에는 LINE_LENGTH=on(줄 수 읽기와 한 묶음, 기본 꺼짐)에서만 읽었다. PAGE_LENGTH=off로 끈다.
+ */
+export function pageLengthPlan(el: PlanElement, ctx?: RoleCtx): { min: number; max: number; text: string; unit: "page" | "manuscript" } | null {
+  if (!ctx || !pageLengthOn()) return null;
+  if (handwriteBudget([ctx.guide, ...(ctx.requirements ?? []), el.description, ctx.notice])) return null; // 손으로 쓰는 시간이 상한이다
+  const pg = pageLengthForElement(el, ctx.requirements ?? [], ctx.guide, ctx.labels ?? []);
+  if (!pg) return null;
+  const k = ctx.english && pg.unit === "page" ? EN_PAGE_RATIO : 1;
+  return { min: Math.round(pg.min * k), max: Math.round(pg.max * k), text: pg.text, unit: pg.unit };
+}
+
 export function planLength(el: PlanElement, ctx?: RoleCtx): LengthPlan {
+  const pgPlan = pageLengthPlan(el, ctx);
+  if (pgPlan) return { role: planLengthKo(el, ctx).role, min: pgPlan.min, max: pgPlan.max, basis: `안내문이 정한 분량 "${pgPlan.text}"` };
+  const p = planLengthKo(el, ctx);
+  if (!ctx?.english || process.env.ENGLISH_PLAN_SCALE === "off") return p;
+  return { ...p, min: Math.round(p.min * EN_RATIO), max: Math.round(p.max * EN_RATIO), basis: p.basis + " → 영어는 글자 수가 약 2.5배" };
+}
+
+function planLengthKo(el: PlanElement, ctx?: RoleCtx): LengthPlan {
   const own = planOne(el, ctx);
   const all = (ctx?.elements ?? []).filter((e) => !e.type || e.type === "text_submission");
   if (process.env.LENGTH_TOTAL_CAP === "off" || all.length < 2) return own;
@@ -376,10 +410,14 @@ export type GuideCtx = {
   siblings?: { label: string; description: string }[];
   notice?: string;
   elements?: RoleCtx["elements"];
+  /** 양식 사진의 빈 칸 크기(analyze의 form_boxes). 있으면 항목별 칸 합계가 이 단계의 목표다(box-pct.ts). */
+  formBoxes?: FormBox[];
+  /** 결과물이 영어다(RoleCtx.english). roleCtx가 빠뜨리면 분량 가이드 숫자가 한국어 기준으로 남는다. */
+  english?: boolean;
 };
 
 const roleCtx = (ctx?: GuideCtx): RoleCtx | undefined =>
-  ctx ? { topic: ctx.topic, siblings: ctx.siblings, requirements: ctx.requirements, guide: ctx.guide, labels: ctx.labels, notice: ctx.notice, elements: ctx.elements } : undefined;
+  ctx ? { topic: ctx.topic, siblings: ctx.siblings, requirements: ctx.requirements, guide: ctx.guide, labels: ctx.labels, notice: ctx.notice, elements: ctx.elements, english: ctx.english } : undefined;
 
 /**
  * 안내문이 이 단계의 **양식 칸 줄 수**를 알려 줬는가(box-lines.ts). 알려 줬으면 그 칸이 기준이고,
@@ -398,6 +436,7 @@ function hasFormBox(e: GuideElement, ctx?: GuideCtx): boolean {
 /** 이 단계에 분량 가이드를 줄 수 있는가(= lengthGuideLines가 이 단계를 다루는가). */
 function guided(e: GuideElement, ctx?: GuideCtx): boolean {
   if (e.target_length) return false;
+  if (ctx?.formBoxes && itemBoxPlan(e.required_items, ctx.formBoxes)) return false; // 항목별 칸 크기가 숫자를 말한다(effectiveTarget이 같은 숫자를 돌려준다)
   if (lengthTargetOn() && isDrawingBox(e.label)) return false;
   if (hasFormBox(e, ctx)) return false;
   if (ctx && formRequirementsOn() && hasSizeLimit(requirementsForElement(e, ctx.requirements, ctx.guide, ctx.labels))) return false;
@@ -410,12 +449,15 @@ function guided(e: GuideElement, ctx?: GuideCtx): boolean {
  * 가이드 줄과 같은 사다리를 타야 한다 — 프롬프트에 적힌 숫자와 나눠 주는 숫자가 다르면 안 된다.
  */
 export function effectiveTarget(el: GuideElement, ctx?: GuideCtx): number | null {
+  // 양식의 칸마다 크기를 읽은 단계(사회-03·수학-02·국어-01 같은 빈 양식): 단계 총량은 칸 크기 합계다 — 항목별 문장과 같은 숫자여야 두 숫자가 안 싸운다.
+  const itemBoxes = ctx?.formBoxes ? itemBoxPlan(el.required_items, ctx.formBoxes) : null;
+  if (itemBoxes) return itemBoxes.total;
   // 칸을 아는 단계의 숫자는 **칸에서 나온다**. 가이드 글은 그 단계를 말하지 않지만(`guided`가 false),
   // "이 단계는 몇 자인가"에 대한 답은 한 군데여야 한다 — 호출하는 쪽이 따로 계산하면 또 갈린다.
   const box = ctx && boxLengthOn() ? boxLengths(ctx.labels, ctx.guide, ctx.requirements).find((b) => b.label === el.label) : undefined;
   if (box) return Math.round((box.min + box.max) / 2);
   if (!guided(el, ctx)) return null;
-  const pg = lineLengthOn() && ctx ? pageLengthForElement(el, ctx.requirements, ctx.guide, ctx.labels) : null;
+  const pg = pageLengthPlan(el, roleCtx(ctx));
   if (pg) return Math.round((pg.min + pg.max) / 2);
   if (lengthTargetOn()) return narrowTarget(el, roleCtx(ctx)).target;
   const p = planLength(el, roleCtx(ctx));
@@ -433,7 +475,7 @@ export function lengthGuideLines(elements: GuideElement[], ctx?: GuideCtx): stri
     .filter((e) => guided(e, ctx))
     .map((e) => {
       // 안내문이 "A4 1장 이내"·"원고지 5매"처럼 쪽·매로 분량을 정했으면 그 환산 범위가 역할별 기본 범위를 대신한다(page-length.ts).
-      const pg = lineLengthOn() && ctx ? pageLengthForElement(e, ctx.requirements, ctx.guide, ctx.labels) : null;
+      const pg = pageLengthPlan(e, roleCtx(ctx));
       if (pg) return `- "${e.label}" 단계: 공백 포함 ${round50(pg.min)}~${round50(pg.max)}자 안팎(안내문이 정한 분량 "${pg.text}"을 ${pg.unit === "page" ? "A4 한 쪽 약 1,000자" : "원고지 한 매 200자"}로 환산한 값 — 이 범위를 넘지 말고, 다만 필수 항목을 빠뜨릴 만큼 줄이지도 말 것).`;
       if (lengthTargetOn()) {
         const t = narrowTarget(e, roleCtx(ctx));

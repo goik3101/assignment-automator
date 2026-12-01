@@ -9,7 +9,21 @@ export interface ParsedLength {
 const CHARS_PER_MINUTE = { min: 270, max: 330 };
 const WORDS_PER_MINUTE = { min: 100, max: 130 };
 
+/**
+ * 천 단위 쉼표 숫자("4,000 words"·"1,500자 이내")를 한 수로 읽는다. 읽지 못하면 "000 words"(=0)·"500자"로 갈라졌다
+ * (2026-11-29 IB Extended Essay "최대 4,000 words" → 분량 0~0이라 모델이 "분량이 0이라 쓸 수 없다"는 말을 결과물로 냈다). 0~0 범위는 분량 지시가 아니다.
+ */
 export function parseLengthConstraint(text: string, opts?: { english?: boolean; minutesAllowed?: boolean }): ParsedLength | null {
+  // "최대 4,000 words"·"at most 4,000 words"는 상한만, "최소 N"·"at least N"은 하한만이다(±10% 범위로 읽으면 상한을 넘겨 쓴다).
+  const norm = (text ?? "")
+    .replace(/(\d),(?=\d{3}(?!\d))/g, "$1")
+    .replace(/(?:최대|up to|at most|maximum(?: of)?|no more than|not (?:to )?exceed(?:ing)?)\s*(\d+)\s*(words?|단어|자)/gi, "$1 $2 이내")
+    .replace(/(?:최소|at least|minimum(?: of)?)\s*(\d+)\s*(words?|단어|자)/gi, "$1 $2 이상");
+  const r = parseLengthRaw(norm, opts);
+  return r && r.min <= 0 && r.max <= 0 ? null : r;
+}
+
+function parseLengthRaw(text: string, opts?: { english?: boolean; minutesAllowed?: boolean }): ParsedLength | null {
   const t = text.trim();
   if (!t) return null;
 
@@ -109,8 +123,22 @@ function parseCharLength(t: string): { min: number; max: number } | null {
  * 결과가 단계 수배로 부풀고 재시도가 폭주한다(실측: 7개 단계 × 1350~1650자 재시도). 같은 표현이 2개 이상 단계에 복사돼 있고 "각각/단계별"이 아니면
  * 전체 분량으로 보고 단계 수로 나눠 배분한다. 단계별 분량이 서로 다른 안내문(1차시 200자, 2차시 800자)은 건드리지 않는다.
  */
+/**
+ * 안내문 요구사항 문장이 그 분량을 **글마다** 적용한다고 말하는가("각 에세이는 800-1000 words", "Each paper 800-1000 words").
+ * 왜(2026-11-27 UCSD 사회학 에세이 2편): 같은 분량이 두 단계에 복사됐다고 전체 분량으로 보고 반씩 나눠 400~500단어가 됐다(분석 6회 중 4회). 분석이 "각각"을 붙이면 나누지 않지만 6회 중 2회뿐이었다.
+ * 분량의 숫자가 그 문장에 있고 "각/각각/each/per/마다"가 앞에 있으면 나누지 않는다. LENGTH_EACH=off로 끈다.
+ */
+export function perElementLength(lengthText: string, requirements: string[] | undefined): boolean {
+  if (process.env.LENGTH_EACH === "off") return false;
+  const nums = (lengthText.match(/\d{2,5}/g) ?? []).slice(0, 2);
+  if (nums.length === 0) return false;
+  // "각 단계를 합해 전체 1500자"처럼 합계를 말하는 문장은 글마다가 아니다.
+  return (requirements ?? []).some((r) => /(?:각각?|마다|\beach\b|\bper\b)/i.test(r) && !/합|전체|총|\btotal\b|\bcombined\b|\boverall\b/i.test(r) && nums.every((n) => r.includes(n)));
+}
+
 export function distributeSharedLength<T extends { target_length?: ParsedLength & { counts_spaces: boolean }; _lengthText?: string }>(
-  elements: T[]
+  elements: T[],
+  requirements?: string[]
 ): Omit<T, "_lengthText">[] {
   const groups = new Map<string, number[]>();
   elements.forEach((e, i) => {
@@ -121,6 +149,7 @@ export function distributeSharedLength<T extends { target_length?: ParsedLength 
   const out = elements.map((e) => ({ ...e }));
   for (const [key, idxs] of groups) {
     if (idxs.length < 2 || /각각|각\s?단계|단계별|항목별|마다|각\s?\d/.test(key)) continue;
+    if (perElementLength(elements[idxs[0]]._lengthText ?? key, requirements)) continue;
     // 하한만/상한만 있는 값("200자 이상")은 단계별 기준일 가능성이 커서 나누지 않는다. 범위("1500자 내외")만 전체 분량으로 본다.
     if (idxs.some((i) => !(out[i].target_length!.min > 0 && out[i].target_length!.max > 0))) continue;
     for (const i of idxs) {

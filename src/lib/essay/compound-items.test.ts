@@ -164,3 +164,45 @@ test("답안지 단계의 항목 줄 블록은 '구체적으로 길게' 대신 '
   // 줄을 나눠 각각 쓰라는 핵심 지시는 두 경우 모두 남는다
   assert.match(sheet, /"독음: …"/);
 });
+
+test("쉼표가 문장을 잇는 절은 나열 항목이 아니다(2026-11-25 책처방전 '…사용하고·상황', 사회-02 '…선정하고·…이유')", () => {
+  assert.deepEqual(compoundItemsFromText(["1차시: 줄 쳐진 A4 용지를 사용하고, 상황을 구체적으로 작성할 것."]), []);
+  assert.deepEqual(compoundItemsFromText(["해결할 환경 문제 주제를 선정하고, 해당 주제를 선정한 이유를 쓴다."]), []);
+  // 진짜 나열은 그대로 읽는다
+  assert.ok(compoundItemsFromText(["글의 목적, 주제, 예상 독자를 구체적으로 설정한다."]).length >= 1);
+});
+
+test("양식 칸 크기가 정해진 과제는 '구체적으로 길게' 대신 칸에 들어갈 길이를 말한다(2026-11-26 사회-03)", () => {
+  const items = [{ name: "통계자료·정책자료", parts: ["통계자료", "정책자료"] }];
+  assert.match(compoundItemBlock(items), /구체적으로 쓴다/);
+  assert.match(compoundItemBlock(items, false, false, true), /양식 칸에 들어갈 만큼 한두 문장/);
+  assert.doesNotMatch(compoundItemBlock(items, false, false, true), /구체적으로 쓴다/);
+  process.env.COMPOUND_BOX = "off";
+  try {
+    assert.match(compoundItemBlock(items, false, false, true), /구체적으로 쓴다/);
+  } finally {
+    delete process.env.COMPOUND_BOX;
+  }
+});
+
+test("'…을 기준으로' 자리말은 항목 이름에 붙지 않는다(2026-11-26 역사-04 '1950년을 기준으로 나이')", () => {
+  const items = compoundItemsFromText(["1950년을 기준으로 나이, 성별, 직업, 가족관계 등을 포함해 가상의 인물을 설정할 것."]);
+  assert.equal(items.length, 1);
+  assert.deepEqual(items[0].parts, ["나이", "성별", "직업", "가족관계"]);
+});
+
+test("'해결·보완할'처럼 한 서술어의 두 동작 낱말은 나열이 아니다 — 쪼개지 않는다(2026-11-27 가정-01)", () => {
+  assert.equal(splitCompoundItem("어려움을 해결·보완할 수 있는 방법"), null);
+  assert.deepEqual(splitCompoundItem("글의 목적·주제·예상 독자"), ["글의 목적", "주제", "예상 독자"]);
+  assert.deepEqual(splitCompoundItem("문제점·해결·보완 방안"), ["문제점", "해결", "보완 방안"]);
+  assert.deepEqual(
+    compoundItemsFromText(["문제를 해결할 수 있다고 생각한 이유, 정책 시행 과정에서 예상되는 어려움, 어려움을 해결·보완할 수 있는 현실적이고 구체적인 방법을 작성한다."]),
+    []
+  );
+  process.env.VERB_PAIR = "off";
+  try {
+    assert.deepEqual(splitCompoundItem("어려움을 해결·보완할 수 있는 방법"), ["어려움을 해결", "보완할 수 있는 방법"]);
+  } finally {
+    delete process.env.VERB_PAIR;
+  }
+});

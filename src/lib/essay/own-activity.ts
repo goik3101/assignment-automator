@@ -78,7 +78,7 @@ export function findOwnActivitySentences(content: string): string[] {
 
 /** 학생이 직접 수행한 것을 적는 단계인가(자료 수집·조사 기록·관찰 활동지). 이런 단계만 빈칸 규칙을 적용한다. */
 const OWN_RECORD_LABEL =
-  /자료\s*수집|수집\s*(?:및|과|·)?\s*기록|조사\s*(?:및|과|·)?\s*기록|관찰\s*기록|기록지|활동지|활동\s*기록|행동\s*기록|(?:협업|활용|사용)\s*과정\s*기록|사용\s*기록|(?:AI|챗봇|챗지피티|ChatGPT)[^\n]{0,12}기록|탐구\s*일지|취재/i;
+  /자료\s*수집|데이터\s*수집|수집\s*(?:및|과|·)?\s*기록|조사\s*(?:및|과|·)?\s*기록|관찰\s*기록|기록지|활동지|활동\s*기록|행동\s*기록|(?:협업|활용|사용)\s*과정\s*기록|사용\s*기록|(?:AI|챗봇|챗지피티|ChatGPT)[^\n]{0,12}기록|탐구\s*일지|취재/i;
 const OWN_RECORD_DESC = /(?:직접|스스로)\s*(?:조사|수집|관찰|촬영|기록)|수행평가지에\s*(?:붙|적|기록)/;
 export function isOwnRecordStep(el: { label: string; description?: string }): boolean {
   return OWN_RECORD_LABEL.test(el.label) || OWN_RECORD_DESC.test(el.description ?? "");
@@ -87,7 +87,15 @@ export function isOwnRecordStep(el: { label: string; description?: string }): bo
 const BLANK = /\[직접\s*작성[^\]]*\]/g;
 /** 기록표의 날짜 칸은 학생만 아는 값이라 정당한 빈칸이다 — 줄마다 하나씩 생기므로 개수 상한에 세지 않는다(세면 표가 3줄로 줄어든다). */
 export function countBlanks(content: string): number {
-  return (content.match(BLANK) ?? []).filter((b) => !/날짜|일시|시간/.test(b)).length;
+  // 표 줄 안의 값 칸("[직접 작성: 서울 7/1 농도]")은 학생이 내려받아 채울 데이터 자리라 줄마다 생긴다 — 날짜 칸처럼 세지 않는다(2026-11-30 공공 데이터 탐구 보고서).
+  const inTable = process.env.TABLE_BLANKS === "legacy" ? false : true;
+  return content
+    .split("\n")
+    .flatMap((line) => {
+      const found = line.match(BLANK) ?? [];
+      return inTable && /^\s*\|/.test(line) ? found.filter((b) => !/값|수치|농도|측정|수집|입력|데이터|강수|기온|온도/.test(b)) : found;
+    })
+    .filter((b) => !/날짜|일시|시간/.test(b)).length;
 }
 
 /** 빈칸이 너무 많을 때 줄 보완 지시 — 본인만 아는 것만 남기고 나머지는 채우게 한다. */
