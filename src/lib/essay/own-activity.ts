@@ -78,7 +78,7 @@ export function findOwnActivitySentences(content: string): string[] {
 
 /** 학생이 직접 수행한 것을 적는 단계인가(자료 수집·조사 기록·관찰 활동지). 이런 단계만 빈칸 규칙을 적용한다. */
 const OWN_RECORD_LABEL =
-  /자료\s*수집|수집\s*(?:및|과|·)?\s*기록|조사\s*(?:및|과|·)?\s*기록|관찰\s*기록|기록지|활동지|활동\s*기록|행동\s*기록|(?:협업|활용|사용)\s*과정\s*기록|사용\s*기록|(?:AI|챗봇|챗지피티|ChatGPT)[^\n]{0,12}기록|탐구\s*일지|취재/i;
+  /자료\s*수집|데이터\s*수집|수집\s*(?:및|과|·)?\s*기록|조사\s*(?:및|과|·)?\s*기록|관찰\s*기록|기록지|활동지|활동\s*기록|행동\s*기록|(?:협업|활용|사용)\s*과정\s*기록|사용\s*기록|(?:AI|챗봇|챗지피티|ChatGPT)[^\n]{0,12}기록|탐구\s*일지|취재/i;
 const OWN_RECORD_DESC = /(?:직접|스스로)\s*(?:조사|수집|관찰|촬영|기록)|수행평가지에\s*(?:붙|적|기록)/;
 export function isOwnRecordStep(el: { label: string; description?: string }): boolean {
   return OWN_RECORD_LABEL.test(el.label) || OWN_RECORD_DESC.test(el.description ?? "");
@@ -87,7 +87,15 @@ export function isOwnRecordStep(el: { label: string; description?: string }): bo
 const BLANK = /\[직접\s*작성[^\]]*\]/g;
 /** 기록표의 날짜 칸은 학생만 아는 값이라 정당한 빈칸이다 — 줄마다 하나씩 생기므로 개수 상한에 세지 않는다(세면 표가 3줄로 줄어든다). */
 export function countBlanks(content: string): number {
-  return (content.match(BLANK) ?? []).filter((b) => !/날짜|일시|시간/.test(b)).length;
+  // 표 줄 안의 값 칸("[직접 작성: 서울 7/1 농도]")은 학생이 내려받아 채울 데이터 자리라 줄마다 생긴다 — 날짜 칸처럼 세지 않는다(2026-11-30 공공 데이터 탐구 보고서).
+  const inTable = process.env.TABLE_BLANKS === "legacy" ? false : true;
+  return content
+    .split("\n")
+    .flatMap((line) => {
+      const found = line.match(BLANK) ?? [];
+      return inTable && /^\s*\|/.test(line) ? found.filter((b) => !/값|수치|농도|측정|수집|입력|데이터|강수|기온|온도/.test(b)) : found;
+    })
+    .filter((b) => !/날짜|일시|시간/.test(b)).length;
 }
 
 /** 빈칸이 너무 많을 때 줄 보완 지시 — 본인만 아는 것만 남기고 나머지는 채우게 한다. */
@@ -189,4 +197,35 @@ export function blankInventedChatLog(content: string): { content: string; blanke
     return kept.join(" ");
   });
   return { content: lines.join("\n"), blanked };
+}
+
+/**
+ * 학생이 **자기 습관을 스스로 점검하는 표**(○·△·× 체크리스트)는 AI가 채우면 하지 않은 자기 평가를 지어낸 것이다.
+ * 왜(2026-12-03, 새 안내문 체육): "항상 지킨다/가끔/거의 안 지킨다" 칸 8개를 AI가 ○·△로 채우고 "○는 항상 지키는 항목…로 표시했다"고까지 썼다.
+ * 표 칸의 표시만 "□"(학생이 체크)로 바꾸고, 표시했다고 말하는 문장은 지운다. SELF_CHECK=off로 끈다.
+ */
+const SELF_CHECK_STEP = /체크\s*리스트|스스로\s*점검|자기\s*점검|체크한다|체크하시오/;
+const CHECK_MARKS = /[○◯].{0,8}[△▲]/;
+const MARK_CELL = /^\s*\*{0,2}\s*[○◯●△▲×✕✔✓XO]\s*\*{0,2}\s*$/;
+const CLAIMS_MARKED = /(?:표시|체크|점검)(?:하였|했)다|(?:표시|체크)했습니다|총평|지키지만|잘\s*지키(?:고|는)/;
+export function blankSelfCheckMarks(content: string, stepText: string): { content: string; blanked: number } {
+  if (process.env.SELF_CHECK === "off" || !SELF_CHECK_STEP.test(stepText) || !CHECK_MARKS.test(stepText)) return { content, blanked: 0 };
+  let blanked = 0;
+  const lines = content.split("\n").map((line, i, all) => {
+    // 머리줄(다음 줄이 |---| 구분줄)의 "○ | △ | X"는 열 이름이지 표시가 아니다.
+    if (!/^\s*\|/.test(line) || /^\s*\|[\s:|-]+\|\s*$/.test(all[i + 1] ?? "")) return line;
+    return line
+      .split("|")
+      .map((cell) => {
+        if (!MARK_CELL.test(cell)) return cell;
+        blanked++;
+        return " □ ";
+      })
+      .join("|");
+  });
+  if (!blanked) return { content, blanked };
+  const out = lines
+    .map((line) => (/^\s*(?:\||#)/.test(line) ? line : line.split(/(?<=[.!?。](?:\[\d+\])*)\s+/).filter((s) => !CLAIMS_MARKED.test(s)).join(" ")))
+    .join("\n");
+  return { content: out, blanked };
 }

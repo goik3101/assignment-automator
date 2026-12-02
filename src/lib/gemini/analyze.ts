@@ -3,10 +3,11 @@ import { generate, type LlmPart } from "@/lib/llm";
 import { normalizeSubject } from "./normalize-subject";
 import { recoverFormFields } from "@/lib/essay/notice-form";
 import { recoverBeatTable, rhythmOn } from "@/lib/essay/rhythm-check";
-import { noticeFormOn } from "@/lib/essay/quality-flags";
+import { noticeFormOn, visualPhotoOn } from "@/lib/essay/quality-flags";
+import { agreedOwners, slotKeys, slotOwnerQuestion, slotOwnersFrom, slotSpecOn } from "@/lib/essay/slot-spec";
 import { parseLengthConstraint, distributeSharedLength } from "./length-parse";
 import { mergeAnalysisText } from "./analysis-union";
-import { withoutOtherAreaNotes, dropInterrogativeItems, dropRepeatedSiblingItems, foldSkeletonItems, soloDefault, dropNonSubmissionActivities, dropNote, ensureQuestionSteps, ensureSomeTextStep, fallbackSubject, forceTextSubmissionIfNoExternalHint, textWhenBoxesToFill } from "./analysis-normalize";
+import { withoutOtherAreaNotes, dropInterrogativeItems, dropRepeatedSiblingItems, foldSkeletonItems, soloDefault, dropNonSubmissionActivities, dropNote, ensureCandidateStep, ensureQuestionSteps, ensureSomeTextStep, foldTableColumnItems, fallbackSubject, forceTextSubmissionIfNoExternalHint, textWhenBoxesToFill } from "./analysis-normalize";
 import { splitAnalysisItems } from "./analysis-items";
 import { reconcileItemLabels } from "@/lib/essay/item-reconcile";
 import { formRequirementsOn, qualityFixesOn } from "@/lib/essay/quality-flags";
@@ -24,7 +25,7 @@ import { formBoxesOn, sanitizeFormBoxes, type FormBox } from "@/lib/essay/box-pc
 const TABLE_GROUP_ON = process.env.TABLE_GROUP !== "off";
 const LINE_COUNT_NOTE = process.env.ANALYZE_LINES === "off" ? "" : "(양식 칸에 학생이 쓸 빈 줄이 보이면 **칸마다 '칸 이름 약 N줄'**도 반드시 적을 것, 한 줄 25~35자)";
 // 양식 사진의 빈 칸 크기만 묻는 전용 질문(essay/box-pct.ts의 근거). 이름표는 그대로, 높이는 사진 전체 높이 대비 %, 안내는 뜻만(예시 내용 제외).
-const FORM_BOXES_QUESTION =
+export const FORM_BOXES_QUESTION =
   "이 사진이 학생이 **손으로 글을 쓰는 빈 칸이 있는 양식**이면, 그 빈 칸들을 위에서 아래 순서로 모두 적어라(사진이 여러 장이면 장마다 위에서 아래로 이어서). 칸마다: name(칸 이름표 그대로), " +
   "pct(그 칸의 세로 높이가 **이 사진 전체 높이의 몇 %인지** 정수, 이름표·안내 문구가 차지한 높이 포함), hint(칸 안에 인쇄된 안내 문구에서 '무엇을 쓰라는 뜻인지'만 25자 이내로 — 예시 내용은 빼라). " +
   "빈 칸 양식이 아니면(안내문·채점표·문제지만 있으면) boxes를 빈 배열로 둔다.";
@@ -32,6 +33,20 @@ const FORM_BOXES_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: { boxes: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: { name: { type: Type.STRING }, pct: { type: Type.INTEGER }, hint: { type: Type.STRING } }, required: ["name", "pct", "hint"] } } },
   required: ["boxes"],
+};
+// 안내문에 **글이 아닌 풀이 재료**(그림·도표·데이터 표)가 실려 있는지 묻는 전용 질문(VISUAL_PHOTO=off로 뺀다, quality-flags.ts visualPhotoOn).
+// 칸 크기 질문에 같은 줄로 얹었더니 그 질문의 본래 일이 흔들렸다(과학-02 칸 높이 17%×4가 9~11%로, 옛 질문은 3/3 17%) — 그래서 따로 묻는다. 칸 크기와 병렬이라 시간은 늘지 않는다.
+// 일정표·배점표를 그림·표로 오인하는 것(과학-06·국어-02)과 학생 작품 예시 사진을 재료로 보는 것(과학-04)을 둘 다 제외로 못 박았다.
+export const VISUALS_QUESTION =
+  "이 사진에 학생이 **그 내용을 읽어 내서 풀거나 설명해야 하는 글이 아닌 자료**(실험 장치·과정 그림, 도형, 그래프, 실험·통계 **데이터**가 든 표, 지도)가 실려 있으면 visuals를 true, 없으면 false로 답하라. " +
+  "일정표·배점표·채점 기준표·평가 요소표, 학생이 채울 빈 양식 칸, 학생 작품의 예시 사진·견본(포스터·인포그래픽 예시), 사이트·앱 사용법을 보여 주는 화면 캡처, QR 코드, 로고·도장·장식은 해당하지 않는다(false).";
+export const VISUALS_SCHEMA: Schema = { type: Type.OBJECT, properties: { visuals: { type: Type.BOOLEAN } }, required: ["visuals"] };
+/** 이 시간이 지나 있으면 칸 주인 호출을 하지 않는다. */
+const SLOT_OWNER_DEADLINE_MS = 35_000;
+const SLOT_OWNER_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: { items: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: { n: { type: Type.INTEGER }, who: { type: Type.STRING, enum: ["ai", "student_view", "student_fact", "student_choice", "attach", "exam_day"] } }, required: ["n", "who"] } } },
+  required: ["items"],
 };
 
 export const ANALYZE_SCHEMA: Schema = {
@@ -327,7 +342,7 @@ const FORM_REQUIREMENTS_INSTRUCTION = `
 - 발표·말하기를 "대본 없이" 하라고 한 경우, 그 발표 자체는 학생이 말로 수행하는 것이라 task_elements에 넣지 말고 requirements에 "대본 없이 발표(시간 …)"로 남길 것. 발표 준비로 만드는 개요·스토리보드·발표 자료는 별도 단계로 둔다.
   단, 스토리보드·콘티처럼 **장면마다 화면(그림)을 적는 단계가 이미 있으면** 그 화면에 쓸 그림·시각 자료를 "발표용 시각 자료"처럼 또 하나의 단계로 만들지 말 것 — 같은 결과물을 두 번 세는 것이다. 그림 자료 조건은 스토리보드 단계의 description에 남긴다.
 - "8장면", "5문장 이내", "10줄", "3문단"처럼 개수가 정해진 조건은 해당 단계의 description과 requirements에 숫자 그대로 적을 것(채점 기준표에만 있어도 옮길 것). 개수를 세어 바꾸거나 빼지 말 것.
-- 그림 자료의 종류 제한("그림·그래프·표만 가능"), 제목 형식 조건("제목에는 명사형 키워드 1~2개"), 근거·출처 개수 조건, 그리고 작성 방식 제한("대본 없이", "스토리보드에는 간단히 표시", "개요만", "줄글로")은 안내문에 적힌 그대로 해당 결과물의 description이나 requirements에 남길 것. "만 가능"을 "활용할 수 있다"로 완화하거나 표현을 바꾸지 말 것. 이 조건들은 생성 단계가 그대로 읽어 쓰므로, 한 줄이라도 빠지면 안내문과 다른 결과물이 나온다.
+- 그림 자료의 종류 제한("그림·그래프·표만 가능"), 제목 형식 조건("제목에는 명사형 키워드 1~2개"), 근거·출처 개수 조건, 시험 범위(단원 이름과 교과서 쪽수), 그리고 작성 방식 제한("대본 없이", "스토리보드에는 간단히 표시", "개요만", "줄글로")은 안내문에 적힌 그대로 해당 결과물의 description이나 requirements에 남길 것. "만 가능"을 "활용할 수 있다"로 완화하거나 표현을 바꾸지 말 것. 이 조건들은 생성 단계가 그대로 읽어 쓰므로, 한 줄이라도 빠지면 안내문과 다른 결과물이 나온다.
 `;
 function systemInstruction(): string {
   return formRequirementsOn() ? `${BASE_SYSTEM_INSTRUCTION}
@@ -404,6 +419,7 @@ export async function transcribeNotice(images: { base64: string; mimeType: strin
 export async function analyzeAssignment(
   input: AnalyzeInput
 ): Promise<AnalyzeResult> {
+  const startedAt = Date.now();
   if (!input.imageBase64 && !input.topicText) {
     throw new Error("imageBase64 또는 topicText 중 하나는 반드시 있어야 합니다.");
   }
@@ -462,6 +478,16 @@ export async function analyzeAssignment(
             return [] as FormBox[];
           })
       : Promise.resolve([] as FormBox[]);
+  // 그림·표가 실린 안내문인지(→ 글쓰기에 사진을 함께 준다). 실패하면 없는 것으로 보고 기본 경로로 간다.
+  const visualsPromise: Promise<boolean> =
+    visualPhotoOn() && input.imageBase64
+      ? generate({ label: "analyze:visuals", role: "analyze", prompt: [...parts.filter((p) => "image" in p), { text: VISUALS_QUESTION }], schema: VISUALS_SCHEMA })
+          .then((r) => (JSON.parse(r.text || "{}") as { visuals?: unknown }).visuals === true)
+          .catch((err) => {
+            console.warn("[analyzeAssignment] 시각 자료 판별 호출 실패(사진 없이 진행)", err instanceof Error ? err.message : err);
+            return false;
+          })
+      : Promise.resolve(false);
   // 같은 사진을 한 번 더 **동시에** 분석해 요구사항·작성 기준의 흘린 세부를 합친다(analysis-union.ts, 시간 추가 없음). ANALYSIS_UNION=on일 때만(기본 꺼짐).
   const secondText: Promise<string | null> =
     process.env.ANALYSIS_UNION === "on"
@@ -564,8 +590,11 @@ export async function analyzeAssignment(
   // 수업 중 작성하는 기록지는 만들 결과물에서 빼고, 왜 없는지 학생이 볼 수 있게 요구사항에 한 줄 남긴다.
   const { kept: keptSteps, dropped: droppedSheets } = formRequirementsOn() ? dropNonSubmissionActivities(distributed, [...parsed.core_task_info.requirements, parsed.core_task_info.writing_guide ?? "", parsed.administrative_info?.other_notes ?? ""]) : { kept: distributed, dropped: [] };
   // 안내문에 실린 문항(객관식·○×)에 답할 단계가 빠졌으면 붙인다(analysis-normalize.ts ensureQuestionSteps).
-  const { steps: stepsWithQuestions, added: addedQuestionSteps } = ensureQuestionSteps(keptSteps, parsed.core_task_info.provided_materials);
+  const { steps: withQuestions, added: addedQuestionSteps } = ensureQuestionSteps(keptSteps, parsed.core_task_info.provided_materials);
   if (addedQuestionSteps.length > 0) console.warn(`[analyzeAssignment] 문항 자료에 답할 단계가 없어 추가: ${addedQuestionSteps.join(", ")}`);
+  // "후보 N개 선정"을 요구사항에만 적고 단계를 빠뜨린 실행(과학-06)은 단계를 붙인다.
+  const { steps: stepsWithQuestions, added: addedCandidate } = ensureCandidateStep(withQuestions, [...parsed.core_task_info.requirements, parsed.core_task_info.writing_guide ?? ""]);
+  if (addedCandidate) console.warn(`[analyzeAssignment] 후보 선정 요구를 맡은 단계가 없어 추가: ${addedCandidate}`);
   // 글 단계가 0개로 끝나면 학생은 아무 글도 못 받는다 — 쓸 거리가 있으면 하나는 글 단계로 올린다.
   const task_elements = ensureSomeTextStep(stepsWithQuestions);
   if (task_elements.some((e, i) => e.type !== stepsWithQuestions[i]?.type))
@@ -595,6 +624,7 @@ export async function analyzeAssignment(
   // 안내문 원문의 표 구조에서 **분석이 흘린 양식 칸**을 되찾는다(notice-form.ts).
   // 분석이 만든 구조는 실행마다 흔들리고(2026-11-01 측정) 흘린 칸은 아래 어디서도 복구되지 않는다.
   const formBoxes = await boxesPromise;
+  const hasVisuals = await visualsPromise;
   const noticeText = parallelTranscript ? ((await transcriptPromise) ?? undefined) : (parsed as { notice_text?: string }).notice_text;
   const recovered = noticeFormOn() ? recoverFormFields(task_elements, noticeText) : null;
   const withRecovered = recovered
@@ -615,23 +645,52 @@ export async function analyzeAssignment(
     if (r.changed.length > 0) console.warn(`[analyzeAssignment] 칸 이름을 원문 전사에 맞춰 고침 label="${el.label}": ${r.changed.map((c) => `"${c.from}"→"${c.to}"`).join(", ")}`);
     return r.changed.length > 0 ? { ...el, required_items: r.items } : el;
   });
-  const writingGuide = fixes ? [parsed.core_task_info.writing_guide?.trim(), ...guideExtras].filter(Boolean).join("\n").slice(0, 1500) : "";
+  // 활동지 표를 "○○ 표: 열" 항목들로 펼친 것은 표 이름 하나 + "표 칸" 줄로 되접는다(foldTableColumnItems). 표 줄은 잘리지 않게 앞에 둔다.
+  const tableFolded = reconciled.map((e) => foldTableColumnItems(e));
+  const writingGuide = fixes ? [...tableFolded.flatMap((f) => f.lines), parsed.core_task_info.writing_guide?.trim(), ...guideExtras].filter(Boolean).join("\n").slice(0, 1500) : "";
   const { writing_guide: _rawGuide, ...coreRest } = parsed.core_task_info;
   void _rawGuide;
 
   // 팀으로 할 때만 해당하는 칸·문장은 혼자 하는 학생에게서 뺀다(analysis-normalize.ts soloDefault).
-  const solo = soloDefault({ requirements: [...coreRest.requirements, ...droppedSheets.map((d) => dropNote(d))], writing_guide: writingGuide, elements: reconciled }, [input.instructions, input.topicText].filter(Boolean).join(" "));
+  const solo = soloDefault({ requirements: [...coreRest.requirements, ...droppedSheets.map((d) => dropNote(d))], writing_guide: writingGuide, elements: fixes ? tableFolded.map((f) => f.el) : reconciled }, [input.instructions, input.topicText].filter(Boolean).join(" "));
   if (solo.dropped.length > 0) console.warn(`[analyzeAssignment] 팀 진행 전용 칸을 뺌(학생 지침에 팀 언급 없음): ${solo.dropped.join(", ")}`);
   // 리듬 창작 과제의 읽기 표(큐-울 2박 …)는 구조 분석이 자료로 안 넘기고 전사에만 남는 일이 있다(2026-11-23 음악) — (낱말, 박)만 한 줄로 되찾는다(rhythm-check.ts).
   const beatLine = rhythmOn() ? recoverBeatTable(coreRest.provided_materials, noticeText, [...solo.requirements, coreRest.topic, ...solo.elements.flatMap((e) => [e.label, e.description])]) : null;
   if (beatLine) console.warn(`[analyzeAssignment] 안내문 전사의 음표 읽기 표를 자료에 되찾음: ${beatLine.slice(0, 80)}`);
+
+  // 칸마다 누가 채우는가(slot-spec.ts, SLOT_SPEC=on). 최종 단계·항목에 번호를 매겨 물어야 해서 분석 뒤에 한 번(약 2~8초, lite) 더 부른다. 실패하면 없이 진행.
+  let slotOwners: ReturnType<typeof slotOwnersFrom> = [];
+  // 분석 요청은 60초 제한이다(route maxDuration). 본 분석이 재시도로 늦어진 실행(50.9초, 2026-12-05)에 이 호출을 붙이면 분석 전체가 실패한다 —
+  // 늦었으면 건너뛰고(기존 규칙이 대신), 부를 때도 12초 안에 안 오면 버린다.
+  if (slotSpecOn() && input.imageBase64 && solo.elements.length > 0 && Date.now() - startedAt < SLOT_OWNER_DEADLINE_MS) {
+    const keys = slotKeys(solo.elements);
+    try {
+      // 병렬로 두 번 묻고 둘 다 동의할 때만 비운다(agreedOwners) — 시간은 한 번과 같다.
+      const ask = () =>
+        generate({ label: "analyze:owners", role: "analyze", prompt: [...parts.filter((p) => "image" in p), { text: slotOwnerQuestion(keys) }], schema: SLOT_OWNER_SCHEMA }).then((r) =>
+          slotOwnersFrom(keys, (JSON.parse(r.text || "{}") as { items?: unknown }).items)
+        );
+      const both = Promise.all([ask(), ask()]);
+      both.catch(() => undefined);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const [first, second] = await Promise.race([
+        both,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("칸 주인 호출 12초 초과")), 12_000);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      slotOwners = agreedOwners(first, second);
+    } catch (err) {
+      console.warn("[analyzeAssignment] 칸 주인 호출 실패(없이 진행)", err instanceof Error ? err.message : err);
+    }
+  }
 
   return {
     ...parsed,
     // 병렬 전사는 분석 JSON 밖에서 왔으므로, 순차 모드와 같은 모양이 되게 결과에 얹는다(측정 도구·되찾기가 읽는다).
     ...(parallelTranscript && noticeText ? { notice_text: noticeText } : {}),
     subject,
-    core_task_info: { ...coreRest, ...(beatLine ? { provided_materials: [...(coreRest.provided_materials ?? []), beatLine] } : {}), ...(noticeText ? { notice_text: noticeText } : {}), ...(formBoxes.length >= 2 ? { form_boxes: formBoxes } : {}), requirements: withoutOtherAreaNotes({ requirements: solo.requirements }).requirements, task_elements: solo.elements, ...(solo.writing_guide ? { writing_guide: solo.writing_guide } : {}) },
+    core_task_info: { ...coreRest, ...(beatLine ? { provided_materials: [...(coreRest.provided_materials ?? []), beatLine] } : {}), ...(noticeText ? { notice_text: noticeText } : {}), ...(formBoxes.length >= 2 ? { form_boxes: formBoxes } : {}), ...(hasVisuals ? { has_visual_material: true } : {}), ...(slotOwners.length ? { slot_owners: slotOwners } : {}), requirements: withoutOtherAreaNotes({ requirements: solo.requirements }).requirements, task_elements: solo.elements, ...(solo.writing_guide ? { writing_guide: solo.writing_guide } : {}) },
     // 분석이 만들 결과물을 하나도 못 찾았으면(강의계획서·무관한 사진처럼 과제 설명이 없는 문서) 빈 선택 화면으로 넘기지 않고 "읽지 못했어요"로 돌려보낸다.
     // 모델이 insufficient_data를 안 켠 채 빈 목록을 낸 실측: 광주대 강의계획서(2026-11-29). 걸러낸 결과가 비는 경우(수업 중 평가만 있는 안내문)는 건드리지 않는다.
     insufficient_data: parsed.insufficient_data || (process.env.EMPTY_ANALYSIS !== "off" && task_elements_raw.length === 0),

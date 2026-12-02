@@ -73,3 +73,31 @@ test("영어로 사용자에게 말을 거는 문장은 거절문이다 — 1인
   assert.equal(findRefusalSentences("I can't imagine a world where Atticus would give up on justice.").length, 0);
   assert.equal(findRefusalSentences("The author asks readers to please consider the cost of silence.").length, 0);
 });
+
+test("안내문·제공된 정보에는 없어 ~할 수 없다는 시스템 시점 문장을 잡는다(2026-12-01, 사진 직접 읽는 경로 과학 단계)", () => {
+  const leaked = [
+    "안내문에는 A·B·C의 당일 지시약 반응 결과가 제시되어 있지 않아 색, 액성, pH를 확정할 수 없다.",
+    "현재 보고서 작성에 제공된 정보에는 해당 기간의 실제 관측값이 포함되어 있지 않아, 수치를 임의로 채우지 않았다.",
+  ].join("\n");
+  assert.equal(findRefusalSentences(leaked).length, 2);
+});
+
+test("학생이 안내문·자료를 말하는 정상 문장은 유출로 보지 않는다", () => {
+  const ok = [
+    "안내문에서 영화 메시지 분석은 기술 발전이 주는 메시지에 초점을 맞추라는 조건을 확인했다.",
+    "제공된 자료에는 유연근무제와 육아휴직이 모두 실려 있다.",
+    "과제 안내문에는 제출 기한이 적혀 있어 일정을 먼저 정리했다.",
+    "AI의 답변만으로는 사실 여부를 단정할 수 없어 다른 자료와 대조했다.",
+    "사실 확인을 거친 뒤에 글을 고쳤다.",
+  ].join("\n");
+  assert.deepEqual(findRefusalSentences(ok), []);
+});
+
+test("LEAK_CHECK=off면 예전처럼 유출 검사를 하지 않는다", () => {
+  process.env.LEAK_CHECK = "off";
+  try {
+    assert.deepEqual(findRefusalSentences("안내문에는 결과가 제시되어 있지 않아 색을 확정할 수 없다."), []);
+  } finally {
+    delete process.env.LEAK_CHECK;
+  }
+});

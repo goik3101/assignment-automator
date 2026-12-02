@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isTableForm, labelIsTable, tableColumns, tableRowLabels, wantsTotalRow, tableSpecs, tableFormBlock, tableStepLine, tableGroups, tableGroupBlock, groupsOutsideTables } from "./table-form.ts";
+import { axisColumnCount, isTableForm, labelIsTable, tableColumns, tableRowLabels, wantsTotalRow, tableSpecs, tableFormBlock, tableStepLine, tableGroups, tableGroupBlock, groupsOutsideTables } from "./table-form.ts";
 
 // 2026-11-11 수학 안내문(실제 분석 결과 그대로)
 const MATH_GUIDE =
@@ -129,4 +129,50 @@ test("항목이 비어도 '표 칸:' 문장의 열로 단계 전체 표를 만�
   assert.equal(specs.length, 1);
   assert.equal(groupsOutsideTables(tableGroups(guide), specs).length, 0);
   assert.equal(groupsOutsideTables(tableGroups("표 칸: 자료 정리표 — 번호 / 자료 제목"), specs).length, 1);
+});
+
+// 2026-12-01 과학-09(실제 분석 결과 그대로): 작성 기준이 "A·B·C 열"을 밝혔는데 항목(BTB·페놀프탈레인…)이 열로 뒤집혀 나왔다.
+const SCI_GUIDE = "실험1 결과 양식은 A·B·C 열에 지시약별 색, 액성, pH를 표로 기록하고 산성·염기성 용액을 답하는 형식이다. 실험2 결과 양식은 1ml~8ml별 혼합액의 색과 액성을 표로 기록한 뒤 중화에 필요한 부피를 서술한다.";
+const SCI_TABLE1 = {
+  label: "실험1 결과 및 분석",
+  description: "실험1에서 관찰한 혼합 용액의 색 변화를 표에 기록하고, 각 용액의 액성과 대략의 pH를 적는다.",
+  required_items: ["BTB", "페놀프탈레인", "만능지시약", "액성", "pH"],
+};
+const SCI_TABLE2 = {
+  label: "실험2 결과 및 분석",
+  description: "염기성 용액을 1ml부터 8ml까지 넣으며 혼합 용액의 색과 액성을 표에 기록한다.",
+  required_items: ["1ml", "2ml", "3ml", "액성"],
+};
+
+test("작성 기준이 열 이름을 밝히고 그 이름이 항목에 없으면 항목은 줄 이름이다 (교차표)", () => {
+  assert.deepEqual(tableColumns(SCI_TABLE1, SCI_GUIDE), ["구분", "A", "B", "C"]);
+  assert.deepEqual(tableRowLabels(SCI_TABLE1, SCI_GUIDE), ["BTB", "페놀프탈레인", "만능지시약", "액성", "pH"]);
+  const block = tableFormBlock(tableSpecs([SCI_TABLE1], SCI_GUIDE));
+  assert.match(block, /\| 구분 \| A \| B \| C \|/);
+  assert.match(block, /\| BTB \| … \| … \| … \|/);
+});
+
+test("열 이름이 항목과 겹치거나, 그 단계 문장이 아니거나, 낱말 속 '열'이면 예전처럼 항목이 열이다", () => {
+  // 같은 축(항목과 겹침)
+  assert.deepEqual(tableColumns({ ...SCI_TABLE1, required_items: ["A", "B", "C", "액성"] }, SCI_GUIDE), ["A", "B", "C", "액성"]);
+  // 다른 단계의 문장은 읽지 않는다(실험2 단계는 "A·B·C 열" 문장과 상관없다)
+  assert.deepEqual(tableColumns(SCI_TABLE2, SCI_GUIDE), ["1ml", "2ml", "3ml", "액성"]);
+  // "나열에"의 열은 열 이름 표시가 아니다
+  assert.deepEqual(tableColumns(SCI_TABLE1, "실험1 결과는 사례·항목을 나열에 맞춰 표로 기록한다."), ["BTB", "페놀프탈레인", "만능지시약", "액성", "pH"]);
+  // 열 이름 문장이 아예 없으면 변화 없음
+  assert.deepEqual(tableColumns(SCI_TABLE1, "표로 기록한다."), ["BTB", "페놀프탈레인", "만능지시약", "액성", "pH"]);
+});
+
+test("TABLE_AXIS=legacy면 예전처럼 항목을 열로 쓴다", () => {
+  process.env.TABLE_AXIS = "legacy";
+  try {
+    assert.deepEqual(tableColumns(SCI_TABLE1, SCI_GUIDE), ["BTB", "페놀프탈레인", "만능지시약", "액성", "pH"]);
+  } finally {
+    delete process.env.TABLE_AXIS;
+  }
+});
+
+test("교차표의 줄 이름 열은 글이 들어가는 칸이 아니라 칸 수에서 뺀다 (분량 목표가 부풀지 않게)", () => {
+  assert.equal(axisColumnCount(SCI_TABLE1, SCI_GUIDE), 1);
+  assert.equal(axisColumnCount(SCI_TABLE2, SCI_GUIDE), 0);
 });

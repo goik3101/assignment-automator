@@ -8,7 +8,7 @@ import { pageLengthForElement } from "./page-length.ts";
 import { pageLengthOn } from "./quality-flags.ts";
 import { hasSizeLimit, isSceneLikeElement, isSceneListElement, requirementsForElement } from "./form-requirements.ts";
 import { boxLengths, isDrawingBox } from "./box-lines.ts";
-import { isTableForm, tableColumns, tableRowLabels, PER_CELL_MIN, PER_CELL_MAX, DEFAULT_ROWS } from "./table-form.ts";
+import { axisColumnCount, isTableForm, tableColumns, tableRowLabels, PER_CELL_MIN, PER_CELL_MAX, DEFAULT_ROWS } from "./table-form.ts";
 import { handwriteBudget, clampToHandwrite, stepHandwriteBudget } from "./handwrite-budget.ts";
 import { lengthFromAnalyzeOn, type LengthEstimate } from "./length-estimate.ts";
 import { newspaperSectionLabels } from "./deliverable.ts";
@@ -225,7 +225,7 @@ function rolePlanLength(el: PlanElement, ctx?: RoleCtx): LengthPlan {
       return { role, min: Math.min(n * 160, 1500), max: Math.min(n * 300, 2400), basis: `보고서 항목 ${n}개 × 항목당 대여섯 문장(한 단계 최대 2,400자)` };
     }
     case "table": {
-      const cols = Math.max(2, tableColumns(el, ctx?.guide).length);
+      const cols = Math.max(2, tableColumns(el, ctx?.guide).length - axisColumnCount(el, ctx?.guide));
       const rows = Math.max(1, tableRowLabels(el, ctx?.guide, ctx?.requirements ?? []).length || DEFAULT_ROWS);
       const cells = cols * rows;
       return { role, min: cells * PER_CELL_MIN, max: cells * PER_CELL_MAX, basis: `표 열 ${cols}개 × 줄 ${rows}개 = 칸 ${cells}개 × 칸마다 한두 문장` };

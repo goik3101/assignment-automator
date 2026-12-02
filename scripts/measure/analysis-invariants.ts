@@ -102,6 +102,18 @@ const CASES: Case[] = [
     invariants: [{ name: "확인 문제가 자료·단계에 남음", check: (c) => /확인\s*문제|○|보기/.test(textOf(c)) }],
   },
   {
+    id: "수학-01",
+    folder: "수학 수행평가/수학-01",
+    why: "12-01 시험 범위(순열과 조합·이항정리)가 요구사항에서 빠져(저장 분석 중 1회) 자동 선정이 연립방정식 문제를 골랐다.",
+    invariants: [{ name: "시험 범위 단원(순열·조합·이항정리)이 요구사항·주제·작성 기준에 남음", check: (c) => /순열|조합|이항/.test([c.topic, ...c.requirements, c.writing_guide ?? ""].join("\n")) }],
+  },
+  {
+    id: "역사-05",
+    folder: "역사 수행평가/역사-05",
+    why: "12-01 시험 범위(일제의 국권침탈기~노무현 정권)가 빠진 저장 분석이 3회 중 2회.",
+    invariants: [{ name: "시험 범위(국권침탈기~)가 요구사항·주제·작성 기준에 남음", check: (c) => /국권\s*침탈|일제/.test([c.topic, ...c.requirements, c.writing_guide ?? ""].join("\n")) }],
+  },
+  {
     id: "과학-09",
     folder: "과학 수행평가/과학-09",
     why: "11-29 실험표 열이 12개로 펼쳐졌다(서술 질문이 열이 됨).",

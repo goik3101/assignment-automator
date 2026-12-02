@@ -201,3 +201,13 @@ export function leanWriteOn(): boolean {
 export function finalReviewOn(): boolean {
   return process.env.FINAL_REVIEW === "on";
 }
+
+/**
+ * **안내문에 그림·표·도표가 풀이 재료로 실려 있으면 그 안내문에만** 글쓰기 호출에 사진을 함께 보낸다(2026-12-01). `VISUAL_PHOTO=off`로 끈다.
+ * 왜: 분석 요약은 그림을 글로 옮기지 못한다 — 신선 안내문 10종 비교에서 기본 경로가 진 것은 전부 그런 경우였다(과학-02 실험 그림을 못 봐 압력 설명 2건이 틀림,
+ * 과학-09 표의 행·열이 뒤집힘). 글만 있는 안내문은 사진을 더해도 점수가 오르지 않았다(2026-11-15 6종, 11-19 2종) — 그래서 모든 안내문이 아니라 시각 자료가 있는 것만.
+ * 판별은 사진을 이미 보는 `analyze:boxes` 전용 질문의 한 칸(`visuals`)이라 새 호출이 없다.
+ */
+export function visualPhotoOn(): boolean {
+  return process.env.VISUAL_PHOTO !== "off";
+}

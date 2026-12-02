@@ -140,3 +140,17 @@ test("표 줄은 질문 따옴표만 바꾸고 칸 구분선을 지키며, 행�
   assert.equal(r.content.split("|").length - 1, 5);
   assert.ok(isActionLogLabel("행동기록") && isActionLogLabel("활동 일지") && !isActionLogLabel("영화 메시지 글"));
 });
+
+test("표 줄 안의 데이터 값 칸은 빈칸 상한에 세지 않고, '데이터 수집 및 정리'는 직접 수행 기록 단계다(2026-11-30 공공 데이터 탐구 보고서)", () => {
+  const table = ["| 날짜 | 지역 | 강수량 | 농도 |", "| --- | --- | --- | --- |", "| 7/1 | 서울 | [직접 작성: 7/1 서울 강수량 mm] | [직접 작성: 7/1 서울 농도] |", "| 7/2 | 서울 | [직접 작성: 7/2 서울 강수량 mm] | [직접 작성: 7/2 서울 농도] |"].join("\n");
+  assert.equal(countBlanks(table), 0);
+  assert.equal(countBlanks("본인 이름은 [직접 작성: 이름]이다."), 1);
+  assert.equal(countBlanks("| 이름 | [직접 작성: 이름] |"), 1); // 데이터 값 칸이 아닌 표 칸은 그대로 센다
+  assert.equal(isOwnRecordStep({ label: "STEP 2. 데이터 수집 및 정리" }), true);
+  process.env.TABLE_BLANKS = "legacy";
+  try {
+    assert.equal(countBlanks(table), 4);
+  } finally {
+    delete process.env.TABLE_BLANKS;
+  }
+});

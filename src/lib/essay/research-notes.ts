@@ -290,6 +290,17 @@ export function factSheetText(facts: Fact[]): string {
   return facts.map((f) => `[${f.id}] ${f.fact}`).join("\n");
 }
 
+// 학생이 제출할 글에 쓰이면 안 되는 극단적 사건 사실. 안내문·학생 지침이 그 낱말을 직접 다루면 그대로 둔다.
+// 왜(2026-12-03, 영어 새 안내문): 학교 갈등 과제의 조사 노트에 "극단적 시도를 한 중학생" 기사가 들어가 글의 중심이 됐다. 번호를 다시 매긴다(글쓰기 전에만 부른다).
+// SENSITIVE_FACTS=off로 끈다.
+const SENSITIVE = /극단적\s*(?:선택|시도)|자살|자해|투신|성폭(?:행|력)|성추행|살해|살인/;
+export function dropSensitiveFacts(facts: Fact[], contextTexts: string[]): { facts: Fact[]; dropped: number } {
+  if (process.env.SENSITIVE_FACTS === "off" || SENSITIVE.test(contextTexts.join(" "))) return { facts, dropped: 0 };
+  const kept = facts.filter((f) => !SENSITIVE.test(f.fact));
+  const dropped = facts.length - kept.length;
+  return dropped ? { facts: kept.map((f, i) => ({ ...f, id: `F${i + 1}` })), dropped } : { facts, dropped: 0 };
+}
+
 /**
  * 글 속 [F3] 표기를 출처 번호 [n]으로 바꾼다. 번호는 본문에 처음 나오는 순서로 매기고, 같은 URL은 한 출처로 합친다.
  * 노트에 없는 번호는 지운다. 반환 sources는 실제로 쓰인 것만.

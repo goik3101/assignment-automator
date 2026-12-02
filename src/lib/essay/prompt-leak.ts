@@ -7,9 +7,56 @@
 
 const DOUBLE_OPEN: Record<string, string> = { "『『": "『", "「「": "「" };
 
+// 우리가 모델에게 준 **지시문의 낱말**이 학생 글에 그대로 들어간 문장(2026-12-01, 안내문 사진을 글쓰기 모델이 직접 읽는 경로 10종 시험, 정보-02):
+// AI 협업 기록 칸이 "AI에게 요청한 내용"을 쓰라고 하자 모델이 우리 프롬프트를 베꼈다 —
+//   "사실 노트에 있는 정보만 근거로 쓰고, 사실을 쓴 문장에는 표시를 붙이며 …" · "학생이 하지 않은 활동을 했다고 쓰지 말고, 안내문에 맞는 형식으로 작성하도록 했다."
+// 그 칸만 다시 쓰게 하는 보완(refusal.ts 경로)은 같은 말을 되풀이했다(4회 중 보완이 돈 2회 모두 남음). 이 낱말들은 학생 글에 있을 수 없어 코드가 문장을 지운다.
+// 표 칸 안의 문장도 지운다. LEAK_CHECK=off로 끈다.
+const PROMPT_ECHO = /사실\s*노트|학생이\s*하지\s*않은\s*(?:활동|일)|임의로\s*만들어\s*쓰지|사실을\s*쓴\s*문장에는\s*표시|안내문에\s*맞는\s*형식으로\s*작성하도록/;
+const SENTENCE_BREAK = /(?<=[.!?。](?:\[\d+\])*)\s+/;
+
+function dropEchoSentences(text: string): { text: string; dropped: number } {
+  let dropped = 0;
+  const keep = text
+    .split(SENTENCE_BREAK)
+    .filter((s) => {
+      if (!PROMPT_ECHO.test(s)) return true;
+      dropped++;
+      return false;
+    });
+  return { text: keep.join(" "), dropped };
+}
+
 export function stripPromptLeaks(content: string): { content: string; fixed: number } {
   let fixed = 0;
   let out = content;
+  if (process.env.LEAK_CHECK !== "off" && PROMPT_ECHO.test(out)) {
+    const lines: string[] = [];
+    for (const line of out.split("\n")) {
+      if (!PROMPT_ECHO.test(line)) {
+        lines.push(line);
+        continue;
+      }
+      if (/^\s*\|/.test(line)) {
+        // 표 줄: 칸마다 문장을 지우고 칸 구조(| 개수)는 그대로 둔다.
+        lines.push(
+          line
+            .split("|")
+            .map((cell) => {
+              const r = dropEchoSentences(cell.trim());
+              fixed += r.dropped;
+              return r.dropped ? ` ${r.text} ` : cell;
+            })
+            .join("|")
+        );
+        continue;
+      }
+      const r = dropEchoSentences(line);
+      fixed += r.dropped;
+      if (r.text.trim()) lines.push(r.text); // 문장이 다 지워져 빈 줄이 되면 그 줄을 뺀다
+    }
+    out = lines.join("\n");
+  }
   // 겹낫표 → 한 겹. 『『넛지』』 → 『넛지』
   out = out.replace(/(『『|「「)([^『』「」\n]{1,80})(』』|」」)/g, (_m, open: string, title: string) => {
     fixed++;

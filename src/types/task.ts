@@ -82,6 +82,13 @@ export interface CoreTaskInfo {
    * 양식이 아닌 안내문은 없다. 생성에서 항목(칸)마다 글자 수를 내는 데만 쓴다(essay/box-pct.ts, FORM_BOXES=off).
    */
   form_boxes?: { name: string; pct: number; hint?: string }[];
+  /**
+   * 안내문 사진에 **글이 아닌 풀이 재료**(실험 장치 그림·도형·그래프·표·지도·사진 자료)가 실려 있는가. 요약(core_task_info)은 그림을 글로 옮기지 못해 틀린 설명이 나온다.
+   * `analyze:boxes` 전용 질문이 내고, 켜져 있으면 글쓰기 호출에 사진을 함께 보낸다(quality-flags.ts visualPhotoOn). 없으면 거짓으로 본다.
+   */
+  has_visual_material?: boolean;
+  /** 칸마다 누가 채우는가(essay/slot-spec.ts). SLOT_SPEC=on일 때만 분석이 낸다 — 학생 사실·붙임 칸은 생성 뒤 자리 표시로 바꾼다. */
+  slot_owners?: { step: string; item?: string; who: "ai" | "student_view" | "student_fact" | "student_choice" | "attach" | "exam_day" }[];
 }
 
 export interface AnalyzeResult {

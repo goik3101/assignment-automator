@@ -6,10 +6,16 @@ import { mapOutsideCodeFences } from "./code-fence.ts";
 
 export type DeliverableForm = "newspaper";
 
-const NEWSPAPER_LABEL = /신문|뉴스레터|기사문?/;
+// "기사"만으로는 안 된다 — "기사·소설 문제 비교 분석"(기사를 **읽는** 단계)이 제호·머리기사 지면으로 나왔다(2026-12-05 영어 프로젝트). 쓰는 기사 꼴만.
+const NEWSPAPER_LABEL = /신문|뉴스레터|(?:머리|탑|특집|속보)\s*기사|기사문|기사\s*(?:작성|쓰기|만들)/;
 // 라벨이 "자료 수집·조사·계획"처럼 재료 단계를 뜻하면, 설명에 "신문 제작에 쓸 자료"라고 적혀 있어도 신문 자체가 아니다.
 const MATERIAL_LABEL = /자료\s*(?:수집|조사|정리)|조사|탐구\s*계획|구상|개요|계획|준비/;
 const NEWSPAPER_DESC = /신문(?:을|\s*형식으로)?\s*(?:제작|작성|만들)|신문\s*형식/;
+
+/** 단계 설명이 "신문을 만든다·제작한다"고 직접 말하는가 — 칸(필수 항목) 목록이 없는 한 단계짜리 신문 과제를 가린다. */
+export function describesMakingNewspaper(description: string): boolean {
+  return NEWSPAPER_DESC.test(description ?? "");
+}
 
 export function inferDeliverableForm(el: { label: string; description: string }): DeliverableForm | null {
   if (NEWSPAPER_LABEL.test(el.label) && !MATERIAL_LABEL.test(el.label)) return "newspaper";

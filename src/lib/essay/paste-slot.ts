@@ -101,6 +101,31 @@ export function blankPastedMetadata(
  * 그래서 붙이는 단계에서는 코드가 ① 서지 값을 비우고(표시가 없어도 `force`) ② 거절문 줄을 지우고
  * ③ 붙임 표시가 없으면 다시 적는다. 모델 호출이 없으니 시간 예산과 무관하다.
  */
+/**
+ * "…그래프 화면"·"…캡처" 칸은 학생이 화면을 **찍어 붙이는** 자리다 — "알지오매스에 입력한다 … 캡처해 붙인다"는 지시문이 답 칸에 들어가면 그대로 제출된다.
+ * 왜(2026-12-03, 새 안내문 수학): a=-1·0·1·2 그래프 칸 네 개가 전부 "…을 입력한다. …화면을 캡처해 붙인다.[1]"였다. 지시문뿐인 칸은 붙임 자리 표시로 바꾼다. CAPTURE_SLOT=off로 끈다.
+ */
+const CAPTURE_HEAD = /^(\s*#{2,4}\s+)(.*(?:캡처|캡쳐|그래프\s*화면|화면\s*캡).*)$/;
+// 캡처 칸은 사진 자리라 설명 문장은 어떤 말투든 답이 아니다("붙여 넣으시오"·"붙이시오"처럼 말투가 실행마다 달랐다) — 이미 자리 표시인 칸만 둔다.
+export function blankCaptureCells(content: string): { content: string; blanked: string[] } {
+  if (process.env.CAPTURE_SLOT === "off") return { content, blanked: [] };
+  const lines = content.split("\n");
+  const blanked: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = CAPTURE_HEAD.exec(lines[i]);
+    if (!m) continue;
+    let end = i + 1;
+    while (end < lines.length && !/^\s*#{1,4}\s/.test(lines[end])) end++;
+    const body = lines.slice(i + 1, end).join(" ").trim();
+    if (!body || /^\[(?:붙일\s*자료|직접\s*작성)[^\]]*\]$/.test(body)) continue;
+    const name = m[2].replace(/[*_]/g, "").trim();
+    lines.splice(i + 1, end - i - 1, "", `[붙일 자료: ${name} 캡처 — 직접 준비해 붙일 것]`, "");
+    blanked.push(name);
+    i += 3;
+  }
+  return { content: lines.join("\n"), blanked };
+}
+
 export function normalizeAttachmentSlot(
   content: string,
   findRefusals: (text: string) => string[]

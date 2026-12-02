@@ -32,6 +32,7 @@ import {
   buildSourceListSection,
   stripTrailingItemHeading,
   inferDeliverableForm,
+  describesMakingNewspaper,
   isFinalReportForm,
   isProseForm,
   isResearchMaterialStep,
@@ -63,8 +64,10 @@ import { providedMaterialsBlock, researchFocusLine } from "@/lib/essay/provided-
 import { mergeGuideFields } from "@/lib/essay/guide-fields";
 import { bookForm, bookFormBlock, bookThreadBlock, isReadingActivity } from "@/lib/essay/book-form";
 import { residualsAfterRepair } from "@/lib/essay/repair-check";
-import { blankPastedMetadata, normalizeAttachmentSlot } from "@/lib/essay/paste-slot";
-import { blankUnverifiedReferenceBook } from "@/lib/essay/reference-slot";
+import { blankCaptureCells, blankPastedMetadata, normalizeAttachmentSlot } from "@/lib/essay/paste-slot";
+import { plainMath } from "@/lib/essay/plain-math";
+import { applySlotOwners, slotSpecOn } from "@/lib/essay/slot-spec";
+import { blankInventedTextbookPage, blankUnverifiedReferenceBook } from "@/lib/essay/reference-slot";
 import { restoreHeadingBreaks } from "@/lib/essay/heading-breaks";
 import { blankSelfEvaluationScores, stripCalculationCitations } from "@/lib/essay/self-evaluation";
 import { stripPromptLeaks } from "@/lib/essay/prompt-leak";
@@ -86,9 +89,9 @@ import { fillPlaceholderSourceLine } from "@/lib/essay/source-line";
 import { withHanjaScope, hanjaAllowed, isHanjaTask } from "@/lib/essay/hanja-scope";
 import { wantsExtraMaterial, ensureExtraMaterialSlot, extraMaterialKind } from "@/lib/essay/extra-material";
 import { isLetterStep, isPicturePanel, isTooWordy, panelRepairText, stripPanelCitations } from "@/lib/essay/picture-panel";
-import { adminLeakOn, dedupeOn, finalReviewOn, leanWriteOn, evidenceSlotsOn, formRequirementsOn, planCitationsOn, qualityFixesOn, boxLengthOn, rubricCheckOn, sourceRetryOn, stepOrderOn, tableFormOn, unverifiedMarkOn, writerGeneralKnowledgeOn } from "@/lib/essay/quality-flags";
+import { adminLeakOn, dedupeOn, finalReviewOn, leanWriteOn, evidenceSlotsOn, formRequirementsOn, planCitationsOn, qualityFixesOn, boxLengthOn, rubricCheckOn, sourceRetryOn, stepOrderOn, tableFormOn, unverifiedMarkOn, visualPhotoOn, writerGeneralKnowledgeOn } from "@/lib/essay/quality-flags";
 import { stripPlanCitations } from "@/lib/essay/plan-citations";
-import { blankInventedChatLog, isAiChatRecordLabel, isActionLogLabel, blankOveruseRepairText, countBlanks, findOwnActivitySentences, isOwnRecordStep, ownActivityRepairText, removeOwnActivitySentences } from "@/lib/essay/own-activity";
+import { blankInventedChatLog, blankSelfCheckMarks, isAiChatRecordLabel, isActionLogLabel, blankOveruseRepairText, countBlanks, findOwnActivitySentences, isOwnRecordStep, ownActivityRepairText, removeOwnActivitySentences } from "@/lib/essay/own-activity";
 import { findRefusalSentences, refusalRepairText } from "@/lib/essay/refusal";
 import { blockedStepContent, isPlaceholderStep } from "@/lib/essay/placeholder-step";
 import { itemShareNote } from "@/lib/essay/item-share";
@@ -165,6 +168,7 @@ import {
   attachFactMarkers,
   buildFacts,
   confirmBookFromPages,
+  dropSensitiveFacts,
   parseBookResearch,
   extractSummaryLines,
   factSheetText,
@@ -702,7 +706,13 @@ ${input.previousOutputText}
   const tables = tablesFor(input, elements);
   const tableLabels = new Set(tables.map((t) => t.label));
   if (tables.length) console.log(`[generateEssay] 표 양식 칸: ${tables.map((t) => `"${t.label}"(열 ${t.columns.length}개)`).join(", ")}`);
-  const newspaperEls = elements.filter((el) => inferDeliverableForm(el) === "newspaper" && (el.required_items?.length ?? 0) >= 1);
+  // 칸 목록이 없어도 단계 설명이 "신문을 만든다"고 직접 말하면 신문 형식(제호·머리기사·시각 자료 안내)을 준다 — 2026-11-30 실제 사용자 "역사신문 만들기"는 칸이 없어 이 블록을 통째로 못 받았고
+    // 결과물에 제호·사진 자리 안내가 없었다. "신문 기사 스크랩"처럼 신문을 자료로 쓰는 단계는 설명에 "신문을 만든다"가 없어 걸리지 않는다. NEWSPAPER_NO_ITEMS=legacy로 끈다.
+  const newspaperEls = elements.filter(
+    (el) =>
+      inferDeliverableForm(el) === "newspaper" &&
+      ((el.required_items?.length ?? 0) >= 1 || (process.env.NEWSPAPER_NO_ITEMS !== "legacy" && describesMakingNewspaper(el.description)))
+  );
   // 신문 단계는 구조화 블록에서 뺀다 — 두 블록이 정반대를 말한다(실측 2026-11-01 프롬프트 검사):
   //   신문:   "항목 이름을 그대로 소제목으로 쓰지 말고 기사다운 헤드라인을 붙일 것"
   //   구조화: "각 항목을 정확히 \"### <항목명>\" 소제목으로, 항목명은 글자 그대로"
@@ -881,7 +891,7 @@ ${input.previousOutputText}
   // 양식이 **표**인 칸은 열 이름을 소제목으로 풀어 쓰면 안 된다(table-form.ts). 실측 2026-11-11:
   // 수학 "분석적 채점 기준표"가 "### 문항 번호 / ### 평가 요소 …" 소제목 다섯 개로, 사회 "사례 분석표"가
   // 소제목 열 개의 산문 3,000자로 나왔다 — 학생이 종이 표에 옮길 수 없다.
-  const tableBlock = tableFormBlock(tables) + tableGroupBlock(groupsOutsideTables(tableGroups(input.coreTaskInfo.writing_guide), tables));
+  const tableBlock = tableFormBlock(tables, visualPhotoOn() && input.coreTaskInfo.has_visual_material === true && (input.noticeImages?.length ?? 0) > 0) + tableGroupBlock(groupsOutsideTables(tableGroups(input.coreTaskInfo.writing_guide), tables));
   const dataTableBlock = qualityFixesOn()
     ? dataTableInstruction(elements.filter((el) => needsDataTable(el, input.coreTaskInfo.requirements, input.coreTaskInfo.writing_guide, elements.length === 1, elements)).map((el) => el.label))
     : "";
@@ -1590,7 +1600,15 @@ async function researchWithCache(input: GenerateEssayInput, elements: CoreTaskIn
     console.log(`[generateEssay] 조사 노트 재사용(캐시 적중): 사실=${hit.facts.length}개 — 조사 호출 생략`);
     return hit;
   }
-  const fresh = await researchOnce(input, elements);
+  let fresh = await researchOnce(input, elements);
+  // 학생이 제출할 글에 극단적 사건 사실이 들어가지 않게 거른다(research-notes.ts dropSensitiveFacts).
+  if (fresh) {
+    const safe = dropSensitiveFacts(fresh.facts, [input.coreTaskInfo.topic, input.instructions ?? "", ...input.coreTaskInfo.requirements, ...elements.flatMap((e) => [e.label, e.description])]);
+    if (safe.dropped > 0) {
+      console.warn(`[generateEssay] 조사 사실 ${safe.dropped}개(극단적 사건)를 글쓰기에서 제외`);
+      fresh = { ...fresh, facts: safe.facts };
+    }
+  }
   if (fresh && worthCaching(fresh)) await putCachedResearch(key, { facts: fresh.facts, queries: fresh.queries, book: fresh.book });
   return fresh;
 }
@@ -1707,6 +1725,17 @@ async function generateOnce(
       })
     : buildPrompt(input, elements, notes);
   if (lean) console.log(`[generateEssay] 얇은 경로(안내문 사진 ${input.noticeImages?.length}장, 프롬프트 ${prompt.length}자 — 기본 경로는 보통 1만자 이상)`);
+  // 안내문에 그림·표가 실려 있으면(analyze:boxes의 visuals) 기본 경로의 글쓰기 호출에 사진을 함께 준다 — 요약은 그림을 글로 옮기지 못한다(quality-flags.ts visualPhotoOn).
+  // 프롬프트는 그대로이고 사진과 한 줄만 더한다. 얇은 경로는 이미 사진을 주므로 겹치지 않는다.
+  const visualPhotos = !lean && visualPhotoOn() && input.coreTaskInfo.has_visual_material === true ? (input.noticeImages ?? []) : [];
+  if (visualPhotos.length > 0) console.log(`[generateEssay] 시각 자료가 있는 안내문 — 글쓰기 호출에 안내문 사진 ${visualPhotos.length}장을 함께 줌`);
+  const withPhotos = (text: string): string | ({ image: { base64: string; mimeType: string } } | { text: string })[] =>
+    visualPhotos.length === 0
+      ? text
+      : [
+          ...visualPhotos.map((im) => ({ image: im })),
+          { text: `${text}\n\n【첨부 사진】 사진은 학생이 받은 안내문이다. 안내문의 그림·표·도표는 위 요약보다 사진이 정확하다 — 설명이 요약과 사진에서 다르면 사진을 따르고, 사진에 보이는 값·방향·이름을 바꾸지 말 것.` },
+        ];
   if (process.env.LOG_PROMPTS === "1") console.log("[generateEssay] prompt:\n" + prompt); // 학생 입력이 섞여 있어 기본은 남기지 않는다
 
   let validatedSources: SourceRef[];
@@ -1737,9 +1766,9 @@ async function generateOnce(
           generate({
             label: "generateEssay:write",
             role: "write",
-            prompt: `${prompt}
+            prompt: withPhotos(`${prompt}
 
-${itemWriteInstruction(labels[0], group, all, i === 0, stepTarget)}`,
+${itemWriteInstruction(labels[0], group, all, i === 0, stepTarget)}`),
             effort: writeEffort(),
           })
         )
@@ -1802,9 +1831,9 @@ ${itemWriteInstruction(labels[0], group, all, i === 0, stepTarget)}`,
             generate({
               label: "generateEssay:write",
               role: "write",
-              prompt: `${prompt}
+              prompt: withPhotos(`${prompt}
 
-${parallelWriteInstruction(l, labels, l === labels[0], targetOf(l), materialItemCount(l))}\n${tableStepLine(l, tables)}${workPlan.size ? `\n${distinctWorkLine(l, workPlan)}` : ""}${prev ? `\n\n${prev}` : ""}`,
+${parallelWriteInstruction(l, labels, l === labels[0], targetOf(l), materialItemCount(l))}\n${tableStepLine(l, tables, visualPhotos.length > 0)}${workPlan.size ? `\n${distinctWorkLine(l, workPlan)}` : ""}${prev ? `\n\n${prev}` : ""}`),
               effort: writeEffort(),
             })
           )
@@ -1823,7 +1852,7 @@ ${parallelWriteInstruction(l, labels, l === labels[0], targetOf(l), materialItem
           // 얇은 경로는 안내문 사진을 작성자에게 직접 준다 — 요약을 거치지 않는 유일한 경로다.
           prompt: lean
             ? [...(input.noticeImages ?? []).map((im) => ({ image: im })), { text: prompt }]
-            : prompt,
+            : withPhotos(prompt),
           effort: writeEffort(),
         }),
       ];
@@ -3801,6 +3830,42 @@ async function generateEssayImpl(
           if (ref.blanked.length > 0) {
             console.warn(`[generateEssay] 확인되지 않은 참고 도서 ${JSON.stringify(ref.blanked)} 를 빈칸으로 되돌림 label="${s.label}"`);
             content = ref.content;
+          }
+        }
+        // 수식 LaTeX 표기는 화면에 역슬래시째 보인다 → 유니코드 기호(plain-math.ts). 화면 캡처 칸의 지시문 → 붙임 자리(paste-slot.ts). 자기 점검표의 표시 → 학생이 체크할 □(own-activity.ts).
+        {
+          const math = plainMath(content);
+          if (math.fixed > 0) {
+            console.warn(`[generateEssay] 수식 표기 ${math.fixed}곳을 기호로 바꿈 label="${s.label}"`);
+            content = math.content;
+          }
+          const cap = blankCaptureCells(content);
+          if (cap.blanked.length > 0) {
+            console.warn(`[generateEssay] 화면 캡처 칸 ${cap.blanked.length}개를 붙임 자리로 label="${s.label}"`);
+            content = cap.content;
+          }
+          const own = (input.coreTaskInfo.task_elements ?? []).find((e) => e.label === s.label);
+          const check = blankSelfCheckMarks(content, `${s.label} ${own?.description ?? ""} ${(own?.required_items ?? []).join(" ")}`);
+          if (check.blanked > 0) {
+            console.warn(`[generateEssay] 자기 점검 표시 ${check.blanked}칸을 □로 label="${s.label}"`);
+            content = check.content;
+          }
+        }
+        // 칸의 주인(SLOT_SPEC=on): 학생만 아는 사실·붙임 칸은 자리 표시로(slot-spec.ts). 낱말로 추측하는 위의 규칙들과 달리 사진을 본 모델의 판정이다.
+        if (slotSpecOn() && input.coreTaskInfo.slot_owners?.length) {
+          const owned = applySlotOwners(content, s.label, input.coreTaskInfo.slot_owners);
+          if (owned.blanked.length > 0) {
+            console.warn(`[generateEssay] 학생 사실·붙임 칸 ${owned.blanked.length}개를 자리 표시로 label="${s.label}"`);
+            content = owned.content;
+          }
+        }
+        // 교과서의 특정 쪽·문제 번호는 학생이 가진 책에만 있다 — 안내문·지침·출처가 말하지 않은 쪽은 빈칸으로(reference-slot.ts blankInventedTextbookPage).
+        {
+          const core = input.coreTaskInfo;
+          const tb = blankInventedTextbookPage(content, [input.instructions ?? "", core.topic, ...(core.requirements ?? []), core.writing_guide ?? "", ...(core.provided_materials ?? []), ...(core.task_elements ?? []).map((e) => e.description), ...(attempt.sources ?? []).map((src) => src.title)]);
+          if (tb.blanked.length > 0) {
+            console.warn(`[generateEssay] 확인되지 않은 교과서 쪽·문제 ${JSON.stringify(tb.blanked)} 를 빈칸으로 되돌림 label="${s.label}"`);
+            content = tb.content;
           }
         }
         // 글 끝의 "자료 출처: … 미기재" 같은 값 없는 출처 줄은 확인된 출처로 채우거나 지운다(source-line.ts).
