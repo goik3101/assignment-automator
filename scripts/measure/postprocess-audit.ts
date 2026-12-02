@@ -32,6 +32,8 @@ const OA = await import("@/lib/essay/own-activity");
 const SE = await import("@/lib/essay/self-evaluation");
 const TL = await import("@/lib/essay/tidy-layout");
 const PL = await import("@/lib/essay/prompt-leak");
+const RS = await import("@/lib/essay/reference-slot");
+const PM = await import("@/lib/essay/plain-math");
 
 /** 사슬에 실제로 도는 순서대로. `content`만 꺼내 문자열 → 문자열로 맞춘다. */
 const take = (r: unknown): string => (typeof r === "string" ? r : ((r as { content?: string })?.content ?? ""));
@@ -82,6 +84,10 @@ const STEPS: { name: string; run: (t: string) => string; when?: (label: string, 
   { name: "채점 기준 괄호 떼기", run: (t) => take(TL.stripCriterionParens(t)) },
   { name: "소제목 되풀이 머리말 떼기", run: (t) => take(LE.stripHeadingEcho(t)) },
   { name: "프롬프트 표기 누출 제거", run: (t) => take(PL.stripPromptLeaks(t)) },
+  { name: "지어낸 교과서 쪽 빈칸", run: (t) => take(RS.blankInventedTextbookPage(t, [])) },
+  { name: "수식 표기 기호로", run: (t) => take(PM.plainMath(t)) },
+  { name: "화면 캡처 칸 붙임 자리", run: (t) => take(PS.blankCaptureCells(t)) },
+  { name: "자기 점검 표시 □", run: (t) => take(OA.blankSelfCheckMarks(t, "체크리스트에 체크한다 ○ / △ / X")) },
   { name: "줄 안 제작 참고 떼기", run: (t) => D.splitInlineProductionNotes(t).body },
   { name: "칸 이름 설명 제거", run: (t) => LE.stripLabelEcho(t, "분석적 채점 기준표").content },
   { name: "운영·배점 안내 제거", run: (t) => AL.stripAdminLeak(t).content, when: (l) => !AL.isScoringStep(l) },

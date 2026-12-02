@@ -58,6 +58,7 @@ export function ensureSomeTextStep<T extends { type: string; label: string; desc
 
 // "스마트폰을", "'My", "학교" 같은 값은 과목이 아니라 주제 문장의 첫 단어다(안내문에 과목명이 없으면 모델이 이렇게 채운다).
 import { KNOWN_SUBJECTS } from "./normalize-subject.ts";
+import { CANDIDATE_PICK } from "../selection/selection-need.ts";
 
 const SUBJECT_JOSA_END = /[을를이가은는의에로와과도]$/;
 const SUBJECT_KEYWORDS: [RegExp, string][] = [
@@ -234,7 +235,16 @@ export function questionGroupsFromMaterials(materials: string[] | undefined): st
     const label = m.slice(0, idx).trim();
     const body = m.slice(idx + 1);
     if (!QUESTION_MATERIAL_LABEL.test(label) || !QUESTION_MATERIAL_BODY.test(body)) continue;
-    const group = label.replace(/\s*\d+(?:\s*[~∼-]\s*\d+)?\s*(?:번)?\s*$/, "").trim(); // "탐구 확인 문제 1" → "탐구 확인 문제", "이론 평가 문항 1~3" → "이론 평가 문항"
+    // "탐구 확인 문제 1" → "탐구 확인 문제", "이론 평가 문항 1~3" → "이론 평가 문항". 분석이 "이론 평가 문항 1~2 **자료**"로 적으면 번호가 끝에 있지 않아 남았고,
+    // "1~2"·"자료"가 낱말로 세어져 이미 있는 "이론 평가 답안"을 못 알아보고 단계를 하나 더 붙였다(과학-09, 2026-12-03: 같은 문항에 답하는 단계가 둘, 보완이 글을 깎음).
+    // 같은 안내문이 "… [문항 1~2]"처럼 괄호를 두르기도 한다(분석 3회 중 2회) — 괄호를 걷고 범위 번호는 어디에 있든 뗀다.
+    const group = label
+      .replace(/[\[\]()【】]/g, " ")
+      .replace(/\d+\s*[~∼-]\s*\d+\s*(?:번)?/g, " ")
+      .replace(/\s*자료\s*$/, "")
+      .replace(/\s*\d+\s*(?:번)?\s*$/, "")
+      .replace(/\s+/g, " ")
+      .trim();
     if (group && !groups.includes(group)) groups.push(group);
   }
   return groups;
@@ -260,6 +270,18 @@ export function ensureQuestionSteps<T extends { type: string; label: string; des
       return gTokens.length >= 2 && hit >= Math.ceil(gTokens.length * 0.6);
     };
     if (out.some(covers)) continue;
+    // 문항 번호(1, 2-1 …)가 이미 어느 단계 이름에 있으면 그 단계가 맡은 것이다.
+    // 왜(2026-12-05 수학 새 안내문): 자료 이름은 "탐구 확인 문제 1·2-1·2-2"인데 답 단계는 "1번 명제의…"·"2-1번 지뢰 표시"라 낱말이 안 겹쳐 세 문항에 두 번 답했다(이 안전망의 세 번째 중복).
+    const numbers = (materials ?? [])
+      .map((m) => m.slice(0, m.indexOf(":")))
+      .filter((l) => stripSpaces(l).startsWith(key.slice(0, 2)))
+      .flatMap((l) => l.match(/\d+(?:-\d+)?\s*(?=$|번)/g) ?? [])
+      .map((n) => n.trim());
+    const named = (n: string) => out.some((e) => new RegExp(`(?<![\\d-])${n}(?![\\d-])`).test(e.label));
+    if (numbers.length > 0 && numbers.every(named)) continue;
+    // 이름이 "문항"·"평가 과제 1, 문항"처럼 **아무 단계나 맡을 수 있는 일반 낱말뿐**이면 어느 단계가 이미 맡았는지 알 길이 없다 — 붙이지 않는다.
+    // 왜(2026-12-03, 새 안내문 사회·과학): 문항 답 단계가 이미 있는데 "문항"·"평가 과제 1, 문항" 단계를 덧붙여 같은 문항에 두 번 답했다(과학은 호출 15건). 구별되는 이름("탐구 확인 문제", "이론 평가 문항")만 붙인다.
+    if (!group.replace(/수행\s*평가|평가|과제|문항|문제|질문|물음|확인|[\d\s,.\-~()]/g, "")) continue;
     out.push({
       type: "text_submission",
       label: group,
@@ -268,6 +290,49 @@ export function ensureQuestionSteps<T extends { type: string; label: string; des
     added.push(group);
   }
   return { steps: out, added };
+}
+
+/**
+ * 안내문이 "후보 N개를 선정한다"고 **요구사항에는 적었는데 그것을 맡은 단계가 없으면** 앞에 하나 붙인다.
+ * 왜(2026-12-03 고정 평가 세트, 과학-06): 같은 안내문을 분석할 때마다 "사전 활동: 지질명소 후보 선정" 단계가 있다 없다 한다 — 없는 실행은 후보 3곳이 결과물에서 통째로 빠졌다.
+ * 문항 단계를 덧붙이는 ensureQuestionSteps와 같은 안전망이다. 어느 단계든 "후보"를 말하면 그 단계가 맡은 것으로 본다. CANDIDATE_STEP=off로 끈다.
+ */
+export function ensureCandidateStep<T extends { type: string; label: string; description: string; required_items?: string[] }>(
+  els: T[],
+  texts: string[]
+): { steps: T[]; added: string | null } {
+  if (process.env.CANDIDATE_STEP === "off") return { steps: els, added: null };
+  const sentence = texts
+    .flatMap((t) => (t ?? "").split(/(?<=[.。])\s+|\n+/))
+    .find((t) => CANDIDATE_PICK.test(t) && /\d|두|세|여러/.test(t));
+  if (!sentence) return { steps: els, added: null };
+  if (els.some((e) => /후보/.test(`${e.label} ${e.description} ${(e.required_items ?? []).join(" ")}`))) return { steps: els, added: null };
+  const label = "후보 선정";
+  return { steps: [{ type: "text_submission", label, description: sentence.trim() } as T, ...els], added: label };
+}
+
+/**
+ * 분석이 활동지의 표를 "○○ 표: 열1", "○○ 표: 열2" 항목들로 **펼쳐** 적으면 표 이름 하나로 되접고, 열은 활동지 표 줄("표 칸: …")로 넘긴다(essay/table-form.ts tableGroups가 읽는다).
+ * 왜(2026-12-03, 새 안내문 체육): 표 셋의 열 8개가 항목이 되어 "### 운동 전·중·후 안전 수칙 표: 단계" 같은 소제목 문단 8개가 나왔다(표 없음). TABLE_GROUP=off로 끈다.
+ */
+const TABLE_ITEM = /^(.{2,30}?(?:표|체크리스트))\s*[:：]\s*(.{1,30})$/;
+export function foldTableColumnItems<T extends { label: string; required_items?: string[] }>(el: T): { el: T; lines: string[] } {
+  const items = el.required_items ?? [];
+  if (process.env.TABLE_GROUP === "off" || items.length < 2) return { el, lines: [] };
+  const groups = new Map<string, string[]>();
+  for (const it of items) {
+    const m = TABLE_ITEM.exec(it.trim());
+    if (m) groups.set(m[1].trim(), [...(groups.get(m[1].trim()) ?? []), m[2].trim()]);
+  }
+  const fold = new Set([...groups].filter(([, cols]) => cols.length >= 2).map(([name]) => name));
+  if (!fold.size) return { el, lines: [] };
+  const next: string[] = [];
+  for (const it of items) {
+    const name = TABLE_ITEM.exec(it.trim())?.[1].trim();
+    if (!name || !fold.has(name)) next.push(it);
+    else if (!next.includes(name)) next.push(name);
+  }
+  return { el: { ...el, required_items: next }, lines: [...fold].map((name) => `표 칸: ${el.label} — ${name}: 열 ${groups.get(name)!.join(" / ")}`) };
 }
 
 /**

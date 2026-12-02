@@ -160,8 +160,9 @@ export const MULTI_TYPES = new Set<string>(["person", "system", "event", "organi
  * 왜(2026-11-27 과학-06): 자동 선정이 한 곳을 정하면 글쓰기 프롬프트가 "다른 후보를 함께 다루지 말 것"이라 말해, 사전 활동 칸이 후보 3곳 대신 한 곳의 세 가지 주제로 바뀌었다
  * (후보 3개를 요구한 안내문 위반). 저장된 분석 92종 중 이 모양은 이 안내문 하나. CANDIDATE_STEP=off로 끈다.
  */
+export const CANDIDATE_PICK = /후보[^.\n]{0,14}(?:선정|고르|골라|제시|정한|정하)|(?:선정|고르|골라|제시)[^.\n]{0,14}후보/;
 export function hasCandidateStep(info: SelectionNeedInfo): boolean {
   if (process.env.CANDIDATE_STEP === "off") return false;
   const texts = [...(info.requirements ?? []), ...(info.task_elements ?? []).map((e) => e.description ?? "")];
-  return texts.some((t) => /후보[^.\n]{0,14}(?:선정|고르|골라|제시|정한|정하)|(?:선정|고르|골라|제시)[^.\n]{0,14}후보/.test(t) && /\d|두|세|여러/.test(t));
+  return texts.some((t) => CANDIDATE_PICK.test(t) && /\d|두|세|여러/.test(t));
 }

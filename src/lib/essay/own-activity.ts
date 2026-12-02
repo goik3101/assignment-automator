@@ -198,3 +198,34 @@ export function blankInventedChatLog(content: string): { content: string; blanke
   });
   return { content: lines.join("\n"), blanked };
 }
+
+/**
+ * 학생이 **자기 습관을 스스로 점검하는 표**(○·△·× 체크리스트)는 AI가 채우면 하지 않은 자기 평가를 지어낸 것이다.
+ * 왜(2026-12-03, 새 안내문 체육): "항상 지킨다/가끔/거의 안 지킨다" 칸 8개를 AI가 ○·△로 채우고 "○는 항상 지키는 항목…로 표시했다"고까지 썼다.
+ * 표 칸의 표시만 "□"(학생이 체크)로 바꾸고, 표시했다고 말하는 문장은 지운다. SELF_CHECK=off로 끈다.
+ */
+const SELF_CHECK_STEP = /체크\s*리스트|스스로\s*점검|자기\s*점검|체크한다|체크하시오/;
+const CHECK_MARKS = /[○◯].{0,8}[△▲]/;
+const MARK_CELL = /^\s*\*{0,2}\s*[○◯●△▲×✕✔✓XO]\s*\*{0,2}\s*$/;
+const CLAIMS_MARKED = /(?:표시|체크|점검)(?:하였|했)다|(?:표시|체크)했습니다|총평|지키지만|잘\s*지키(?:고|는)/;
+export function blankSelfCheckMarks(content: string, stepText: string): { content: string; blanked: number } {
+  if (process.env.SELF_CHECK === "off" || !SELF_CHECK_STEP.test(stepText) || !CHECK_MARKS.test(stepText)) return { content, blanked: 0 };
+  let blanked = 0;
+  const lines = content.split("\n").map((line, i, all) => {
+    // 머리줄(다음 줄이 |---| 구분줄)의 "○ | △ | X"는 열 이름이지 표시가 아니다.
+    if (!/^\s*\|/.test(line) || /^\s*\|[\s:|-]+\|\s*$/.test(all[i + 1] ?? "")) return line;
+    return line
+      .split("|")
+      .map((cell) => {
+        if (!MARK_CELL.test(cell)) return cell;
+        blanked++;
+        return " □ ";
+      })
+      .join("|");
+  });
+  if (!blanked) return { content, blanked };
+  const out = lines
+    .map((line) => (/^\s*(?:\||#)/.test(line) ? line : line.split(/(?<=[.!?。](?:\[\d+\])*)\s+/).filter((s) => !CLAIMS_MARKED.test(s)).join(" ")))
+    .join("\n");
+  return { content: out, blanked };
+}

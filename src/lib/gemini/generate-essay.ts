@@ -64,8 +64,10 @@ import { providedMaterialsBlock, researchFocusLine } from "@/lib/essay/provided-
 import { mergeGuideFields } from "@/lib/essay/guide-fields";
 import { bookForm, bookFormBlock, bookThreadBlock, isReadingActivity } from "@/lib/essay/book-form";
 import { residualsAfterRepair } from "@/lib/essay/repair-check";
-import { blankPastedMetadata, normalizeAttachmentSlot } from "@/lib/essay/paste-slot";
-import { blankUnverifiedReferenceBook } from "@/lib/essay/reference-slot";
+import { blankCaptureCells, blankPastedMetadata, normalizeAttachmentSlot } from "@/lib/essay/paste-slot";
+import { plainMath } from "@/lib/essay/plain-math";
+import { applySlotOwners, slotSpecOn } from "@/lib/essay/slot-spec";
+import { blankInventedTextbookPage, blankUnverifiedReferenceBook } from "@/lib/essay/reference-slot";
 import { restoreHeadingBreaks } from "@/lib/essay/heading-breaks";
 import { blankSelfEvaluationScores, stripCalculationCitations } from "@/lib/essay/self-evaluation";
 import { stripPromptLeaks } from "@/lib/essay/prompt-leak";
@@ -89,7 +91,7 @@ import { wantsExtraMaterial, ensureExtraMaterialSlot, extraMaterialKind } from "
 import { isLetterStep, isPicturePanel, isTooWordy, panelRepairText, stripPanelCitations } from "@/lib/essay/picture-panel";
 import { adminLeakOn, dedupeOn, finalReviewOn, leanWriteOn, evidenceSlotsOn, formRequirementsOn, planCitationsOn, qualityFixesOn, boxLengthOn, rubricCheckOn, sourceRetryOn, stepOrderOn, tableFormOn, unverifiedMarkOn, visualPhotoOn, writerGeneralKnowledgeOn } from "@/lib/essay/quality-flags";
 import { stripPlanCitations } from "@/lib/essay/plan-citations";
-import { blankInventedChatLog, isAiChatRecordLabel, isActionLogLabel, blankOveruseRepairText, countBlanks, findOwnActivitySentences, isOwnRecordStep, ownActivityRepairText, removeOwnActivitySentences } from "@/lib/essay/own-activity";
+import { blankInventedChatLog, blankSelfCheckMarks, isAiChatRecordLabel, isActionLogLabel, blankOveruseRepairText, countBlanks, findOwnActivitySentences, isOwnRecordStep, ownActivityRepairText, removeOwnActivitySentences } from "@/lib/essay/own-activity";
 import { findRefusalSentences, refusalRepairText } from "@/lib/essay/refusal";
 import { blockedStepContent, isPlaceholderStep } from "@/lib/essay/placeholder-step";
 import { itemShareNote } from "@/lib/essay/item-share";
@@ -166,6 +168,7 @@ import {
   attachFactMarkers,
   buildFacts,
   confirmBookFromPages,
+  dropSensitiveFacts,
   parseBookResearch,
   extractSummaryLines,
   factSheetText,
@@ -1597,7 +1600,15 @@ async function researchWithCache(input: GenerateEssayInput, elements: CoreTaskIn
     console.log(`[generateEssay] 조사 노트 재사용(캐시 적중): 사실=${hit.facts.length}개 — 조사 호출 생략`);
     return hit;
   }
-  const fresh = await researchOnce(input, elements);
+  let fresh = await researchOnce(input, elements);
+  // 학생이 제출할 글에 극단적 사건 사실이 들어가지 않게 거른다(research-notes.ts dropSensitiveFacts).
+  if (fresh) {
+    const safe = dropSensitiveFacts(fresh.facts, [input.coreTaskInfo.topic, input.instructions ?? "", ...input.coreTaskInfo.requirements, ...elements.flatMap((e) => [e.label, e.description])]);
+    if (safe.dropped > 0) {
+      console.warn(`[generateEssay] 조사 사실 ${safe.dropped}개(극단적 사건)를 글쓰기에서 제외`);
+      fresh = { ...fresh, facts: safe.facts };
+    }
+  }
   if (fresh && worthCaching(fresh)) await putCachedResearch(key, { facts: fresh.facts, queries: fresh.queries, book: fresh.book });
   return fresh;
 }
@@ -3810,6 +3821,42 @@ async function generateEssayImpl(
           if (ref.blanked.length > 0) {
             console.warn(`[generateEssay] 확인되지 않은 참고 도서 ${JSON.stringify(ref.blanked)} 를 빈칸으로 되돌림 label="${s.label}"`);
             content = ref.content;
+          }
+        }
+        // 수식 LaTeX 표기는 화면에 역슬래시째 보인다 → 유니코드 기호(plain-math.ts). 화면 캡처 칸의 지시문 → 붙임 자리(paste-slot.ts). 자기 점검표의 표시 → 학생이 체크할 □(own-activity.ts).
+        {
+          const math = plainMath(content);
+          if (math.fixed > 0) {
+            console.warn(`[generateEssay] 수식 표기 ${math.fixed}곳을 기호로 바꿈 label="${s.label}"`);
+            content = math.content;
+          }
+          const cap = blankCaptureCells(content);
+          if (cap.blanked.length > 0) {
+            console.warn(`[generateEssay] 화면 캡처 칸 ${cap.blanked.length}개를 붙임 자리로 label="${s.label}"`);
+            content = cap.content;
+          }
+          const own = (input.coreTaskInfo.task_elements ?? []).find((e) => e.label === s.label);
+          const check = blankSelfCheckMarks(content, `${s.label} ${own?.description ?? ""} ${(own?.required_items ?? []).join(" ")}`);
+          if (check.blanked > 0) {
+            console.warn(`[generateEssay] 자기 점검 표시 ${check.blanked}칸을 □로 label="${s.label}"`);
+            content = check.content;
+          }
+        }
+        // 칸의 주인(SLOT_SPEC=on): 학생만 아는 사실·붙임 칸은 자리 표시로(slot-spec.ts). 낱말로 추측하는 위의 규칙들과 달리 사진을 본 모델의 판정이다.
+        if (slotSpecOn() && input.coreTaskInfo.slot_owners?.length) {
+          const owned = applySlotOwners(content, s.label, input.coreTaskInfo.slot_owners);
+          if (owned.blanked.length > 0) {
+            console.warn(`[generateEssay] 학생 사실·붙임 칸 ${owned.blanked.length}개를 자리 표시로 label="${s.label}"`);
+            content = owned.content;
+          }
+        }
+        // 교과서의 특정 쪽·문제 번호는 학생이 가진 책에만 있다 — 안내문·지침·출처가 말하지 않은 쪽은 빈칸으로(reference-slot.ts blankInventedTextbookPage).
+        {
+          const core = input.coreTaskInfo;
+          const tb = blankInventedTextbookPage(content, [input.instructions ?? "", core.topic, ...(core.requirements ?? []), core.writing_guide ?? "", ...(core.provided_materials ?? []), ...(core.task_elements ?? []).map((e) => e.description), ...(attempt.sources ?? []).map((src) => src.title)]);
+          if (tb.blanked.length > 0) {
+            console.warn(`[generateEssay] 확인되지 않은 교과서 쪽·문제 ${JSON.stringify(tb.blanked)} 를 빈칸으로 되돌림 label="${s.label}"`);
+            content = tb.content;
           }
         }
         // 글 끝의 "자료 출처: … 미기재" 같은 값 없는 출처 줄은 확인된 출처로 채우거나 지운다(source-line.ts).

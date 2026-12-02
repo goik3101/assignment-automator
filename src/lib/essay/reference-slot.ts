@@ -99,3 +99,48 @@ export function blankUnverifiedReferenceBook(content: string, ctx: ReferenceCont
 
   return { content: lines.join("\n"), blanked };
 }
+
+// ── 교과서의 특정 쪽·문제 번호 ──────────────────────────────────────────────────────────────────
+// 교과서의 몇 쪽 몇 번 문제인지는 **학생이 가진 책**에만 있고 모델은 그 쪽을 본 적이 없다.
+// 왜(2026-12-03, 수학-01): 안내문은 시험 범위 "교과서 p10-p25"만 말하는데 글이 "교과서 p15의 문제 중 다음 문제를 선택했다"고 지어냈다(분석→생성 2회 중 1회, 이전 측정에서도 "p15 문제 4").
+// 학생이 그대로 내면 교과서에 없는 문제를 실렸다고 적게 된다. 안내문이 **한 쪽을 직접 말했거나**(과학-11 "교과서 p.217") 2~3쪽의 좁은 범위, 학생 지침, 연 출처 제목에 있는 쪽은 둔다.
+// TEXTBOOK_REF=off로 끈다.
+export const TEXTBOOK_BLANK = "[직접 작성: 교과서 쪽·번호]";
+
+const PAGE_NUM = String.raw`(?:p\.?\s*(\d{1,3})(?!\d)(?:\s*쪽)?|(\d{1,3})\s*(?:쪽|페이지))`;
+const RANGE = /(?:p\.?\s*)?(\d{1,3})\s*(?:쪽|페이지)?\s*[-~∼–]\s*(?:p\.?\s*)?(\d{1,3})\s*(?:쪽|페이지)?/gi;
+const NARROW_RANGE = 3;
+
+/** 안내문·지침·출처에서 "직접 말한 쪽". 넓은 범위(시험 범위) 안의 쪽은 포함하지 않는다. */
+function namedPages(texts: string[]): Set<number> {
+  const out = new Set<number>();
+  for (const t of texts) {
+    const rest = (t ?? "").replace(RANGE, (_m, a: string, b: string) => {
+      const lo = Number(a), hi = Number(b);
+      if (hi >= lo && hi - lo < NARROW_RANGE) for (let p = lo; p <= hi; p++) out.add(p);
+      return " ";
+    });
+    for (const m of rest.matchAll(new RegExp(PAGE_NUM, "gi"))) out.add(Number(m[1] ?? m[2]));
+  }
+  return out;
+}
+
+export function blankInventedTextbookPage(content: string, allowedTexts: string[]): { content: string; blanked: string[] } {
+  if (process.env.TEXTBOOK_REF === "off") return { content, blanked: [] };
+  const allowed = namedPages(allowedTexts);
+  const blanked: string[] = [];
+  // 뒤에 범위 표시가 붙은 것("교과서 p10-p25")은 범위를 말하는 것이라 건드리지 않는다. 쪽 뒤의 "문제 4번" 같은 번호도 함께 지어낸 것이라 번호를 뗀다.
+  const re = new RegExp(
+    String.raw`(교과서|교재)\s*` + PAGE_NUM + String.raw`(?!\s*[-~∼–]\s*(?:p\.?\s*)?\d)((?:\s*의)?\s*(?:문제|예제|유제|연습\s*문제))?(?:\s*\d{1,3}\s*번)?`,
+    "gi"
+  );
+  const out = content.replace(re, (m: string, book: string, p1: string | undefined, p2: string | undefined, what: string | undefined) => {
+    const page = Number(p1 ?? p2);
+    if (allowed.has(page)) return m;
+    blanked.push(m.trim());
+    const tail = what ?? "";
+    // 첫 곳만 빈칸으로 두고 같은 단계의 뒤 언급은 쪽 번호만 뗀다(빈칸이 되풀이되지 않게).
+    return blanked.length === 1 ? `${book} ${TEXTBOOK_BLANK}${tail}` : `${book}${tail}`;
+  });
+  return { content: out, blanked };
+}

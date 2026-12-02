@@ -88,7 +88,9 @@ export function extractPositionedRequirements(text: string): PositionedReq[] {
     if (!n || n < 1) continue;
     const unit = UNIT_KIND[m[2]];
     const suffix = m[3];
-    if (!suffix && unit !== "scene") continue;
+    // "5문장으로 구체적으로 설명할 것"은 정확한 개수다(2026-12-03 새 안내문 영어: 안 읽혀 10문장씩 나갔다). "한 문장으로 요약" 같은 작은 지시를 피하려 3문장 이상, 쓰라는 동사가 뒤따를 때만.
+    const exactSentences = !suffix && unit === "sentence" && n >= 3 && /^\s*(?:으로|로)[^.\n]{0,30}(?:설명|작성|제안|기술|서술|쓸|쓰시오|쓰기|답)/.test(text.slice(m.index! + m[0].length));
+    if (!suffix && unit !== "scene" && !exactSentences) continue;
     const at = m.index!;
     const per = isPerItem(text, at);
     if (suffix === "이상") push({ unit, word: m[2], min: n, max: 0, index: at, perItem: per });
@@ -203,6 +205,12 @@ export function requirementsForElement(el: FormElement, requirements: string[], 
       const rivals = pr.unit === "scene" ? others.filter((o) => SCENE_OWNER.test(o)) : others;
       if (rivals.every((o) => nearest(text, o, at) >= dMine)) addFromSentence(withoutIndex(pr));
     }
+  }
+  // 요구사항이 "1-1: …5문장으로", "1-2: …5문장으로"처럼 단계 이름 없이 번호로만 가리키면 위에서 어느 단계에도 못 붙는다.
+  // 같은 정확한 문장 수가 단계 수만큼 나오면 각 단계의 조건이다(2026-12-03 영어 새 안내문).
+  if (labels.length > 1 && !out.some((r) => r.unit === "sentence")) {
+    const uniform = requirements.flatMap((s) => extractPositionedRequirements(s)).filter((r) => r.unit === "sentence" && r.min === r.max && !r.perItem);
+    if (uniform.length >= labels.length && uniform.every((r) => r.min === uniform[0].min)) add(withoutIndex(uniform[0]));
   }
   // 같은 단위의 개수 조건이 여럿이면 가장 큰 것만 단계 전체 개수다("하나의 문장에서 2문제" 같은 비율은 전체가 아니다 — 한문-01 "문제 조건 2개, 실제 20개").
   const biggest = (r: CountReq) => out.some((o) => o !== r && o.unit === "scene" && o.word === r.word && o.min > r.min && !o.perItem);

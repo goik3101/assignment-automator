@@ -47,8 +47,13 @@ export function isTableForm(el: TableElement, guide?: string): boolean {
   if (TABLE_WORD.test(`${el.label} ${el.description ?? ""}`)) return true;
   // 행동기록·활동일지는 날짜 칸이 있는 기록표다 — 분석이 "표 형태" 단서를 흘린 실행(2026-11-19 히든 피겨스)에서 칸 이름이 소제목 넷이 되어 표가 사라졌다.
   if (/(?:행동|활동)\s*(?:기록|일지)|행동일지/.test(el.label) && (el.required_items ?? []).some((i) => /^날짜|^일시/.test(i.trim()))) return true;
+  // 필수 항목의 첫 칸이 표 머리 낱말("구분"·"항목"·"단계"·"모의 상황")이고 설명이 표를 말하면, 항목은 소제목이 아니라 **열 이름**이다.
+  // 왜(2026-12-03, 새 안내문 체육): 활동지 표 셋의 열 이름이 "### 단계" "### 안전 수칙" 소제목과 표로 두 번 나왔다.
+  const first = (el.required_items ?? [])[0]?.trim() ?? "";
+  if ((el.required_items ?? []).length >= 2 && HEAD_CELL.test(first) && /(?:^|[\s(·,])표(?:의|를|로|에|와|는|[\s,.)]|$)/.test(el.description ?? "")) return true;
   return splitSentences(guide ?? "").some((s) => TABLE_WORD.test(s) && mentionsLabel(el.label, s));
 }
+const HEAD_CELL = /^(?:구분|항목|단계|모의\s*상황)$/;
 
 /**
  * 분석이 표를 **1차원으로 펼친** 경우를 되접는다: "사례1-해결해야 할 행동", "사례1-예상되는 변화",
