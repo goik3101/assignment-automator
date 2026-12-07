@@ -11,23 +11,29 @@ export interface RuleScope {
   personAndPerspective: boolean;
   /** 인물 업적 해석 규칙(인물을 다루는 과제) */
   achievement: boolean;
-  /** 역사적 사실 서술 규칙(역사·인물·사건, 계산 과제의 계산 규칙 포함) */
+  /** 역사적 사실 서술 규칙(역사·인물·사건) */
   factualRigor: boolean;
+  /** 계산 과제 규칙 */
+  calculation: boolean;
 }
 
 const PERSON_TEXT = /편지|메시지|카드|친구|고민|사연|상담|처방|역할극|소설|이야기|시나리오|희곡|인터뷰|대화문|짝꿍|부모님께|선생님께|에게\s*쓰/;
 const ACHIEVEMENT_TEXT = /인물|위인|선구자|운동가|업적|생애|일대기|평전|위대한|본받|롤\s*모델/;
-const HISTORY_TEXT = /역사|사건|전쟁|혁명|운동|시대|세기|독립|조선|고려|근대|현대사|왕조|제국|민주화|인권/;
+// "운동"은 앞말을 본다 — 체육 "운동 계획", 과학 "운동 에너지"에 역사 규칙이 갔다.
+const HISTORY_TEXT = /역사|사건|전쟁|혁명|(?:독립|민주화|인권|사회|농민|학생|시민)\s*운동|운동가|시대|세기|독립|조선|고려|근대|현대사|왕조|제국|민주화|인권/;
 const HISTORY_SUBJECT = /역사|한국사|세계사|동아시아|사회|윤리|도덕|정치/;
 const CALC_TEXT = /계산|이자|금액|비용|예산|확률|환율|복리|단리/;
 
 export function promptRuleScope(input: { subject: string; texts: string[]; hasPresetSubject: boolean }): RuleScope {
-  if (!qualityFixesOn() || process.env.ESSAY_PROMPT_SCOPE === "all") return { personAndPerspective: true, achievement: true, factualRigor: true };
+  if (!qualityFixesOn() || process.env.ESSAY_PROMPT_SCOPE === "all") return { personAndPerspective: true, achievement: true, factualRigor: true, calculation: true };
   const text = input.texts.join(" ");
-  const achievement = input.hasPresetSubject || ACHIEVEMENT_TEXT.test(text);
+  const history = HISTORY_TEXT.test(text) || HISTORY_SUBJECT.test(input.subject);
+  // 대상을 미리 정했다는 것만으로 인물은 아니다(과학 기술·정책도 정한다).
+  const achievement = ACHIEVEMENT_TEXT.test(text) || (input.hasPresetSubject && history);
   return {
     personAndPerspective: PERSON_TEXT.test(text),
     achievement,
-    factualRigor: achievement || HISTORY_TEXT.test(text) || HISTORY_SUBJECT.test(input.subject) || CALC_TEXT.test(text),
+    factualRigor: achievement || history,
+    calculation: CALC_TEXT.test(text),
   };
 }

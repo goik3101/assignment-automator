@@ -65,3 +65,15 @@ export function onlyMustAffordable(roomMs: number, minRoomMs: number): boolean {
  * 0이면 `withDeadline`이 남은 시간 안에 못 끝난 보완을 버리므로 예전과 같아진다.
  */
 export const GRACE_MS = Number(process.env.ESSAY_REPAIR_GRACE_MS ?? 8000);
+
+/**
+ * 보완 결과를 **지금부터** 얼마나 기다릴지. 추가 허용(graceMs)은 보완을 시작한 때부터 센다.
+ *
+ * 왜(2026-12-08): 생성 시작부터 `전체 목표 + 허용 - 지난 시간`으로 셌는데, 11-17에 전체 목표 기본값을 1ms로 낮추자
+ * 그 값이 늘 음수가 되어 **필수 보완이 AI를 부른 뒤 결과를 버렸다**(요금만 나감). 저장 로그에서 남은 시간 -8초 아래 97건 중 72건.
+ * ESSAY_REPAIR_WAIT=off면 예전 계산(결과는 안 쓰고, 이제는 부르지도 않는다).
+ */
+export function repairWaitMs(totalMs: number, spentMs: number, graceMs: number): number {
+  const left = totalMs - spentMs;
+  return process.env.ESSAY_REPAIR_WAIT === "off" ? left + graceMs : Math.max(0, left) + graceMs;
+}

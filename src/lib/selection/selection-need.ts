@@ -113,6 +113,12 @@ export function shouldAskSubject(info: SelectionNeedInfo): boolean {
 
 const NUM_WORD: Record<string, number> = { 두: 2, 둘: 2, 세: 3, 셋: 3, "2": 2, "3": 3 };
 
+/** 후보 이름이 이미 대상 둘인가("윤동주 vs 백석", 나라·지역의 "독일과 이탈리아") — 쌍을 또 고르면 넷이 된다(사회-01: 문제는 한국, 정책은 독일). */
+export function isPairName(name: string, type: string): boolean {
+  if (/\s(?:vs\.?|VS|대)\s/.test(name)) return true;
+  return type === "place" && /\S(?:과|와)\s+\S|,\s*\S|\s(?:·|&)\s/.test(name);
+}
+
 /**
  * 안내문이 **서로 다른 대상을 몇 개** 고르라고 하는가(1이면 한 개, 최대 3).
  *

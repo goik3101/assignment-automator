@@ -101,3 +101,10 @@ test("LEAK_CHECK=off면 예전처럼 유출 검사를 하지 않는다", () => {
     delete process.env.LEAK_CHECK;
   }
 });
+
+test("표 칸 안의 AI 변명도 잡고, 학생의 정상 문장은 두다(사회-01, 2026-12-08)", () => {
+  const t = ["| 노령화지수 |", "| --- |", "| 대한민국의 중위연령은 주어진 수치만으로 확인되지 않아 수치를 임의로 채우지 않았다. |"].join(String.fromCharCode(10));
+  assert.equal(findRefusalSentences(t).length, 1);
+  for (const ok of ["가입 조건을 충족하지 못하는 청년은 혜택에서 제외될 수 있다.", "활동 순서를 미리 나누면 마지막에 기록을 급히 꾸미지 않을 것 같다.", "측정값을 임의로 정하지 않고 기기의 표시를 기록해 용액별 결과를 비교한다."])
+    assert.deepEqual(findRefusalSentences(ok), [], ok);
+});

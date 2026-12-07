@@ -57,9 +57,10 @@ function parseLengthRaw(text: string, opts?: { english?: boolean; minutesAllowed
       return { min: Math.round(lo * r.min), max: Math.round(hi * r.max), unit: opts?.english ? "words" : undefined };
     }
   }
-  const mm = t.match(/(\d{1,3}(?:\.\d+)?)\s*분/);
+  // "2분 30초"의 초도 더한다 — 분만 읽으면 2분 30초 발표가 2분 분량(540~660자)이 됐다(2026-12-04).
+  const mm = t.match(/(\d{1,3}(?:\.\d+)?)\s*분(?:\s*(\d{1,2})\s*초)?/);
   if (mm && opts?.minutesAllowed !== false) {
-    const minutes = Number(mm[1]);
+    const minutes = Number(mm[1]) + Number(mm[2] ?? 0) / 60;
     if (minutes > 0 && minutes <= 30) {
       const r = opts?.english ? WORDS_PER_MINUTE : CHARS_PER_MINUTE;
       return { min: Math.round(minutes * r.min), max: Math.round(minutes * r.max), unit: opts?.english ? "words" : undefined };

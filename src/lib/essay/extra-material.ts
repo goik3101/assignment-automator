@@ -40,7 +40,8 @@ export function ensureExtraMaterialSlot(content: string, kind: "photo" | "materi
     const next = headIdx.find((i) => i > bon);
     at = next ?? lines.length;
   } else {
-    const tail = headIdx.find((i) => /^(?:결\s*론|요\s*약|참고\s*문헌|참고\s*자료)$/.test(nameAt(i)));
+    // "제작 참고" 뒤에 넣으면 그 구역이 통째로 본문에서 떨어져 나가며 자리도 사라진다(과학-06).
+    const tail = headIdx.find((i) => /^(?:결\s*론|요\s*약|참고\s*문헌|참고\s*자료|제작\s*참고)$/.test(nameAt(i)));
     if (tail !== undefined) at = tail;
   }
   const before = lines.slice(0, at);

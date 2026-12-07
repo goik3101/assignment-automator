@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { needsSubjectSelection } from "./selection-need.ts";
+import { needsSubjectSelection, isPairName } from "./selection-need.ts";
 
 const info = (...lines: string[]) => ({ topic: lines[0], requirements: lines.slice(1), task_elements: [] });
 
@@ -69,4 +69,11 @@ test("후보 여러 개를 먼저 정하는 단계가 있는 안내문만 잡는
   } finally {
     delete process.env.CANDIDATE_STEP;
   }
+});
+
+test("후보가 이미 쌍이면 더 고르지 않는다", () => {
+  assert.equal(isPairName("독일과 이탈리아", "place"), true);
+  assert.equal(isPairName("윤동주 vs 백석", "person"), true);
+  for (const one of ["대한민국", "보스니아 헤르체고비나", "제주도"]) assert.equal(isPairName(one, "place"), false, one);
+  assert.equal(isPairName("전쟁과 평화", "other"), false);
 });

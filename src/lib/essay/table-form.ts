@@ -44,14 +44,49 @@ const splitSentences = (text: string) => (text ?? "").split(/(?<=[.。!?])\s+|\n
 /** 이 단계의 양식이 표인가. 단계 이름 + 그 단계를 가리키는 작성 기준 문장만 본다. */
 export function isTableForm(el: TableElement, guide?: string): boolean {
   if (labelIsTable(el.label)) return true;
-  if (TABLE_WORD.test(`${el.label} ${el.description ?? ""}`)) return true;
+  if (TABLE_WORD.test(`${el.label} ${el.description ?? ""}`) && !isCompositeSheet(el, guide)) return true;
   // 행동기록·활동일지는 날짜 칸이 있는 기록표다 — 분석이 "표 형태" 단서를 흘린 실행(2026-11-19 히든 피겨스)에서 칸 이름이 소제목 넷이 되어 표가 사라졌다.
   if (/(?:행동|활동)\s*(?:기록|일지)|행동일지/.test(el.label) && (el.required_items ?? []).some((i) => /^날짜|^일시/.test(i.trim()))) return true;
   // 필수 항목의 첫 칸이 표 머리 낱말("구분"·"항목"·"단계"·"모의 상황")이고 설명이 표를 말하면, 항목은 소제목이 아니라 **열 이름**이다.
   // 왜(2026-12-03, 새 안내문 체육): 활동지 표 셋의 열 이름이 "### 단계" "### 안전 수칙" 소제목과 표로 두 번 나왔다.
   const first = (el.required_items ?? [])[0]?.trim() ?? "";
   if ((el.required_items ?? []).length >= 2 && HEAD_CELL.test(first) && /(?:^|[\s(·,])표(?:의|를|로|에|와|는|[\s,.)]|$)/.test(el.description ?? "")) return true;
-  return splitSentences(guide ?? "").some((s) => TABLE_WORD.test(s) && mentionsLabel(el.label, s));
+  return splitSentences(guide ?? "").some((s) => TABLE_WORD.test(s) && mentionsLabel(el.label, s) && !isInnerGroupLine(s, el));
+}
+/**
+ * 표 둘 이상 + 서술 칸이 한 단계에 든 **활동지**인가 — 필수 항목에 "…표"로 끝나는 이름이 둘 이상이거나, 작성 기준의 "표 칸" 줄이 모두 단계 안의 다른 이름 표일 때.
+ * 설명의 "결과를 표에 기록하고…"는 그 표 하나를 말한 것이지 단계 전체가 표라는 뜻이 아니다(2026-12-07 과학-07, 분석 6회 중 3회: 열 11~13개짜리 표 하나로 합쳐짐). TABLE_INNER=off로 끈다.
+ */
+function isCompositeSheet(el: TableElement, guide?: string): boolean {
+  if (process.env.TABLE_INNER === "off") return false;
+  if ((el.required_items ?? []).filter((i) => labelIsTable(i.trim())).length >= 2) return true;
+  return splitSentences(guide ?? "").some((s) => GROUP_MARK_TEST.test(s) && isInnerGroupLine(s, el));
+}
+const GROUP_MARK_TEST = /표\s*칸\s*[:：]/;
+/**
+ * "표 칸: <단계> — <표 이름>: 열 …"은 그 **단계 안의** 표 한 개다(분석 프롬프트의 약속·foldTableColumnItems가 같은 꼴로 적는다). 표 이름이 단계 이름과 다르면 단계 전체를 표로 보지 않는다.
+ * 왜(2026-12-07 과학-07, 같은 사진 분석 4회 중 3회): 단계가 표 둘 + 서술 칸 + 자기 평가인데 위 줄이 단계 이름을 말한다는 이유로 단계 전체가 표가 되어 열 11~13개짜리 표 하나로 합쳐졌다. TABLE_INNER=off로 끈다.
+ */
+function isInnerGroupLine(s: string, el: TableElement): boolean {
+  const label = el.label;
+  const items = (el.required_items ?? []).map((i) => i.trim()).filter(Boolean);
+  if (process.env.TABLE_INNER === "off") return false;
+  const groups = tableGroups(s);
+  const flat = (t: string) => t.replace(/\s/g, "");
+  // 필수 항목이 그 표의 열이면(80% 이상) 단계가 곧 그 표다 — 체육 활동지 "단계 / 안전 수칙 / 구체 행동 예시".
+  const isColumns = (g: TableGroup) => items.length >= 2 && items.filter((i) => g.columns.includes(i)).length >= items.length * 0.8;
+  return groups.length > 0 && !groups.some((g) => isColumns(g) || flat(g.name).length >= 3 && (flat(label).includes(flat(g.name)) || flat(g.name).includes(flat(label))));
+}
+/** 항목 중 표 이름(작성 기준의 "표 칸" 줄에 있는 이름)이 있고 그 표의 열이 번호뿐이면, 그 항목들은 열이 아니라 줄 이름이다. */
+function namedGroup(el: TableElement, guide?: string): { group: TableGroup; rows: string[] } | null {
+  if (process.env.TABLE_INNER === "off") return null;
+  const items = (el.required_items ?? []).map((s) => s.trim()).filter(Boolean);
+  for (const g of tableGroups(guide)) {
+    const nums = g.columns.slice(1).filter((c) => /^\d{1,2}$/.test(c));
+    if (nums.length < 2 || !items.includes(g.name)) continue;
+    return { group: g, rows: g.rows?.length ? g.rows : items.filter((i) => i !== g.name) };
+  }
+  return null;
 }
 const HEAD_CELL = /^(?:구분|항목|단계|모의\s*상황)$/;
 
@@ -115,6 +150,8 @@ export function axisColumnCount(el: TableElement, guide?: string): number {
  */
 export function tableColumns(el: TableElement, guide?: string): string[] {
   const items = (el.required_items ?? []).map((s) => s.trim()).filter(Boolean);
+  const inner = namedGroup(el, guide);
+  if (inner) return inner.group.columns;
   const named = namedColumns(el, guide);
   if (named) return [AXIS_HEAD, ...named];
   const folded = foldFlattened(items);
@@ -148,6 +185,11 @@ export function wantsTotalRow(el: TableElement, guide?: string): boolean {
  * (못 박지 않았으면 몇 줄인지는 글쓰기가 소재에 맞춰 정한다.)
  */
 export function tableRowLabels(el: TableElement, guide?: string, requirements: string[] = []): string[] {
+  const inner = namedGroup(el, guide);
+  if (inner) return inner.rows;
+  // 단계가 곧 그 표인데 "표 칸" 줄이 줄 이름까지 적었으면 그 줄을 쓴다(분석이 구조로 낸 표).
+  const own = tableGroups(guide).find((g) => g.rows?.length && g.name.replace(/\s|표$/g, "") === el.label.replace(/\s|표$/g, ""));
+  if (own) return own.rows!;
   if (namedColumns(el, guide)) return (el.required_items ?? []).map((s) => s.trim()).filter((s) => s && !TOTAL_ROW.test(s.replace(/\s/g, "")));
   const folded = foldFlattened((el.required_items ?? []).map((s) => s.trim()).filter(Boolean));
   if (folded) return folded.rows;
@@ -202,9 +244,10 @@ export function tableFormBlock(specs: TableSpec[], fromPhoto = false): string {
     .map((t) => {
       const head = `| ${t.columns.join(" | ")} |`;
       const sep = `| ${t.columns.map(() => "---").join(" | ")} |`;
-      const rows = (t.rows.length ? t.rows : ["(줄 1)", "(줄 2)"])
-        .map((r) => `| ${t.columns.map((_, i) => (i === 0 ? r : "…")).join(" | ")} |`)
-        .join("\n");
+      // 줄 이름을 모르면 가짜 줄 이름을 보여 주지 않는다 — "(줄 1)(줄 2)" 틀 때문에 나란한 칸 3개짜리 양식(사회-01)이 두 줄에 뒤섞여 나왔다.
+      const rows = t.rows.length
+        ? t.rows.map((r) => `| ${t.columns.map((_, i) => (i === 0 ? r : "…")).join(" | ")} |`).join("\n")
+        : `| ${t.columns.map(() => "…").join(" | ")} |\n(줄 수는 양식대로 — 칸마다 내용을 한 번씩 적는 양식이면 한 줄)`;
       // 사진이 붙으면 완성된 머리줄 틀을 보여 주지 않는다 — 모델이 그 틀(12열)을 그대로 복사했다. 요약에서 읽은 이름만 참고로 알린다.
       const frame = fromPhoto ? `(요약에서 읽은 이름, 참고용: ${[...t.columns, ...t.rows].join(" / ")})\n` : `${head}\n${sep}\n${rows}\n`;
       return (
@@ -212,11 +255,11 @@ export function tableFormBlock(specs: TableSpec[], fromPhoto = false): string {
         frame +
         (t.rows.length ? `줄은 ${t.rows.join("·")}로 하고, ` : "") +
         (t.total ? `마지막 줄에 "합계"를 넣고, ` : "") +
-        `한 칸에는 한두 문장만 적는다(열 이름을 "### 소제목"으로 만들어 문단으로 풀어 쓰지 말 것). 조사로 확인한 사실을 쓴 칸에는 각주 번호를 칸 안에 그대로 붙인다.`
+        `한 칸에는 한두 문장만 적는다.`
       );
     })
     .join("\n\n");
-  return `\n【표 양식 칸 — 반드시 지킬 것】\n${body}\n표 바깥에 같은 내용을 다시 산문으로 적지 말 것. 학생은 이 표를 종이 양식에 그대로 옮겨 적는다.\n`;
+  return `\n【표 양식 칸 — 반드시 지킬 것】\n${body}\n열 이름을 "### 소제목"으로 만들어 문단으로 풀어 쓰지 말 것. 조사로 확인한 사실을 쓴 칸에는 각주 번호를 칸 안에 그대로 붙인다. 표 바깥에 같은 내용을 다시 산문으로 적지 말 것. 학생은 이 표를 종이 양식에 그대로 옮겨 적는다.\n`;
 }
 
 /**
@@ -227,6 +270,8 @@ export function tableFormBlock(specs: TableSpec[], fromPhoto = false): string {
 export interface TableGroup {
   name: string;
   columns: string[];
+  /** 왼쪽 첫 열에 놓이는 줄 이름 — 분석이 "열 …; 행은 A / B"로 적은 교차표(과학-07 실험 결과표)만. */
+  rows?: string[];
 }
 
 const GROUP_MARK = /표\s*칸\s*[:：]/g;
@@ -239,7 +284,7 @@ export function tableGroups(guide?: string): TableGroup[] {
     const start = (m.index ?? 0) + m[0].length;
     const end = marks[i + 1]?.index ?? guide.length;
     // 문장 끝(마침표 뒤 공백)에서 끊는다. "(기사/영상/문헌/통계 등)"처럼 괄호 안의 점·슬래시는 열을 가르지 않는다.
-    const seg = guide.slice(start, end).split(/(?<=[.。])\s/)[0].replace(/[.。]\s*$/, "").trim();
+    const seg = guide.slice(start, end).split(/(?<=[.。])\s|\n/)[0].replace(/[.。]\s*$/, "").trim();
     const colon = seg.search(/[:：]/);
     let head: string;
     let cols: string;
@@ -253,11 +298,16 @@ export function tableGroups(guide?: string): TableGroup[] {
       cols = seg.slice(dash).replace(/^\s*[—–-]\s*/, "");
     }
     const name = head.split(/\s[—–-]\s/).at(-1)!.replace(/[‘’'"“”]/g, "").trim();
+    // "실험 / 1 / 2 / 3; 행은 A / B"처럼 줄 이름이 같은 문장에 붙으면 열에 섞지 않고 떼어 둔다(2026-12-07 과학-07: 줄 이름이 열 5개로 읽혀 표가 뒤집힘). TABLE_ROWS=off로 끈다.
+    const rowCut = process.env.TABLE_ROWS === "off" ? null : /\s*[;；]\s*(?:(?:줄|행)\s*(?:항목|이름)?\s*(?:은|:)\s*)?|\s*[,，]\s*(?:줄|행)\s*(?:항목|이름)?\s*(?:은|:)\s*/.exec(cols);
+    const rows = rowCut ? cols.slice(rowCut.index + rowCut[0].length).split(/\s\/\s|,\s+(?=[가-힣])/).map((c) => c.replace(/[‘’'"“”]/g, "").trim()).filter(Boolean) : [];
+    if (rowCut) cols = cols.slice(0, rowCut.index);
+    cols = cols.replace(/^\s*열\s+/, "");
     const columns = cols
       .split(/\s\/\s/)
       .map((c) => c.replace(/[‘’'"“”]/g, "").trim())
       .filter((c) => c.length >= 1);
-    if (name.length >= 2 && columns.length >= 2 && columns.length <= 10) out.push({ name, columns });
+    if (name.length >= 2 && columns.length >= 2 && columns.length <= 10) out.push(rows.length >= 1 ? { name, columns, rows } : { name, columns });
   });
   return out;
 }
@@ -270,7 +320,7 @@ export function groupsOutsideTables(groups: TableGroup[], tables: { label: strin
 export function tableGroupBlock(groups: TableGroup[]): string {
   if (groups.length === 0) return "";
   const body = groups
-    .map((g) => `- "${g.name}" 항목은 **표**다: "### ${g.name}" 소제목 아래에 머리줄이 ${g.columns.join(" | ")}인 마크다운 표 한 개로 쓴다(열 이름을 소제목으로 쪼개지 말 것). 줄 수는 안내문 양식의 줄 수(안 보이면 3줄), 한 칸은 한두 문장이고 "핵심 요약(3~5문장)"처럼 문장 수가 적힌 열은 그 수를 지킨다.`)
+    .map((g) => `- "${g.name}" 항목은 **표**다: "### ${g.name}" 소제목 아래에 머리줄이 ${g.columns.join(" | ")}인 마크다운 표 한 개로 쓴다(열 이름을 소제목으로 쪼개지 말 것). ${g.rows?.length ? `줄은 ${g.rows.join("·")} ${g.rows.length}줄이고 각 줄의 첫 칸에 그 줄 이름을 적는다(머리줄이 열, 줄 이름이 왼쪽 — 뒤집지 말 것).` : "줄 수는 안내문 양식의 줄 수(안 보이면 3줄)"}, 한 칸은 한두 문장이고 "핵심 요약(3~5문장)"처럼 문장 수가 적힌 열은 그 수를 지킨다.`)
     .join("\n");
   return `\n【활동지 안의 표 — 반드시 지킬 것】\n${body}\n표 바깥에 같은 내용을 산문으로 되풀이하지 말 것.\n`;
 }

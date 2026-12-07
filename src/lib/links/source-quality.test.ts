@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifySourceTier } from "./source-quality.ts";
+import { isBoardNoticeTitle, classifySourceTier } from "./source-quality.ts";
 
 test("레포트 판매·커뮤니티는 약한 출처, 나무위키 미러는 백과·위키", () => {
   // 실측(2026-10-24): 아래 출처가 모두 "일반"으로 매겨져 핵심 근거로 쓰였다.
@@ -40,4 +40,9 @@ test("2026-11-14 점검: 외국 정부·통계·조사기관은 공식, 자료 �
   assert.equal(classifySourceTier("https://www.coupang.com/vp/products/1"), "weak");
   // 서점 판매 페이지는 책 서지 확인에 쓰이므로 그대로 둔다
   assert.equal(classifySourceTier("https://www.yes24.com/product/goods/1"), "general");
+});
+
+test("분실물·채용 알림 게시물은 근거가 아니다", () => {
+  assert.equal(isBoardNoticeTitle("국립한글박물관 뉴스: 분실물 정보알림 등 관련 게시물"), true);
+  assert.equal(isBoardNoticeTitle("우리역사넷: 훈민정음과 세종의 과학 사업"), false);
 });

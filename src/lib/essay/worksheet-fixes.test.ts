@@ -100,3 +100,19 @@ test("기사를 읽는 단계는 신문 지면이 아니다, 머리기사는 신
   assert.equal(inferDeliverableForm({ label: "기사·소설 문제 비교 분석", description: "기사를 읽고 비교한다" }), null);
   assert.equal(inferDeliverableForm({ label: "머리기사", description: "" }), "newspaper");
 });
+
+test("표 머리 칸(실험·1·2·3)이 항목으로 흘러오면 표 하나와 '표 칸' 줄로 되접는다 (과학-07)", () => {
+  const items = ["실험", "1", "2", "3", "반응한 CaCO₃의 질량(g)", "발생한 CO₂의 질량(g)", "실험별 양(mol) 계산표", "느낀 점"];
+  const r = foldTableColumnItems({ label: "활동지", required_items: items });
+  assert.deepEqual(r.el.required_items, ["실험 기록표", "실험별 양(mol) 계산표", "느낀 점"]);
+  const g = tableGroups(r.lines[0]);
+  assert.deepEqual(g, [{ name: "실험 기록표", columns: ["실험", "1", "2", "3"], rows: ["반응한 CaCO₃의 질량(g)", "발생한 CO₂의 질량(g)"] }]);
+  // 숫자 항목이 하나뿐이거나 스위치를 끄면 그대로
+  assert.equal(foldTableColumnItems({ label: "x", required_items: ["가", "1", "나"] }).lines.length, 0);
+  process.env.TABLE_HEAD_FOLD = "off";
+  try {
+    assert.equal(foldTableColumnItems({ label: "활동지", required_items: items }).lines.length, 0);
+  } finally {
+    delete process.env.TABLE_HEAD_FOLD;
+  }
+});

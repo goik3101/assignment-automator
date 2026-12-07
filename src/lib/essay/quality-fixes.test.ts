@@ -178,7 +178,10 @@ test("감상문에는 논설문 틀을 주지 않는다(끄면 예전 규칙)", 
 test("과제와 무관한 공통 규칙 블록은 넣지 않는다", () => {
   withEnv("ESSAY_QUALITY_FIXES", undefined, () => {
     const science = promptRuleScope({ subject: "과학", texts: ["미세플라스틱 조사 보고서", "원인, 영향, 해결 방안"], hasPresetSubject: false });
-    assert.deepEqual(science, { personAndPerspective: false, achievement: false, factualRigor: false });
+    assert.deepEqual(science, { personAndPerspective: false, achievement: false, factualRigor: false, calculation: false });
+    // "계산"·"운동" 때문에 역사 서술 규칙이 가지 않는다
+    const chem = promptRuleScope({ subject: "화학", texts: ["탄산 칼슘 양적 관계 실험", "몰수를 계산한다", "운동 에너지"], hasPresetSubject: true });
+    assert.deepEqual(chem, { personAndPerspective: false, achievement: false, factualRigor: false, calculation: true });
     const letter = promptRuleScope({ subject: "국어", texts: ["친구에게 책 처방 편지 쓰기"], hasPresetSubject: false });
     assert.equal(letter.personAndPerspective, true);
     const history = promptRuleScope({ subject: "역사", texts: ["산업혁명 탐구 보고서"], hasPresetSubject: false });
@@ -186,7 +189,7 @@ test("과제와 무관한 공통 규칙 블록은 넣지 않는다", () => {
     assert.equal(promptRuleScope({ subject: "사회", texts: ["인권 신문"], hasPresetSubject: true }).achievement, true);
   });
   withEnv("ESSAY_PROMPT_SCOPE", "all", () => {
-    assert.deepEqual(promptRuleScope({ subject: "과학", texts: ["실험"], hasPresetSubject: false }), { personAndPerspective: true, achievement: true, factualRigor: true });
+    assert.deepEqual(promptRuleScope({ subject: "과학", texts: ["실험"], hasPresetSubject: false }), { personAndPerspective: true, achievement: true, factualRigor: true, calculation: true });
   });
 });
 

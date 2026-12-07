@@ -116,6 +116,11 @@ export const FACTUAL_RIGOR_RULES = `
   소년운동가 등) 안내문이나 맥락에서 이미 정해진 역할과 다른 표현으로
   슬쩍 바꾸지 말 것 — 여러 역할을 겸했더라도 이 과제가 조명하는 역할을
   일관되게 유지할 것.
+`.trim();
+
+// 계산 과제 규칙은 역사 서술 규칙과 따로 간다 — 한 블록일 때는 "계산"이 든 화학 활동지에 방정환·독립운동가 규칙이 갔다(2026-12-08).
+export const CALCULATION_RULE = `
+[계산 과제 — 반드시 지킬 것]
 - 계산 과제: 학생이 준 가정값(금액·기간·인원 등)은 그대로 쓰고, "1년 후 얼마"처럼 한 값을 묻는 문제는
   가장 일반적인 해석 하나로 계산해서 그 값으로 결론을 낼 것. 다른 해석의 값을 나란히 적거나 "두 가지
   해석"을 설명하지 말 것. 계산 과정의 숫자는 표·수식과 서로 일치해야 한다.
@@ -289,6 +294,43 @@ export const OWN_RECORD_RULES = `
   제작 과정 이야기는 쓰지 말 것. 과제 내용(영화·책·사건)의 설명은 다른 칸에 있으니 되풀이하지 말 것.
 `.trim();
 
+/**
+ * 과제에 그 일이 있을 때만 필요한 줄을 뺀다 — 한 과제의 사고에서 나온 줄이 모든 과제에 가면 남의 규칙이 서로 싸운다
+ * (2026-12-08: 화학 실험 활동지에 챗봇 기록·기사 스크랩·영어 강조 구문 규칙). ESSAY_PROMPT_SCOPE=all이면 전부 넣는다.
+ */
+function onlyRelevant(block: string, rules: [string, RegExp][], taskText: string): string {
+  if (process.env.ESSAY_PROMPT_SCOPE === "all") return block;
+  const out: string[] = [];
+  let skipping = false;
+  for (const line of block.split("\n")) {
+    if (/^- /.test(line)) skipping = rules.some(([head, need]) => line.startsWith(head) && !need.test(taskText));
+    if (!skipping) out.push(line);
+  }
+  return out.join("\n");
+}
+
+export const formFidelityRules = (taskText: string): string =>
+  onlyRelevant(
+    FORM_FIDELITY_RULES,
+    [
+      ["- 분량·어법", /어법|수동태|관계대명사|밑줄|영어|English|essay/i],
+      ["- 영어 어법 조건", /It\s*[~∼-]\s*that|강조\s*구문/i],
+      ["- 실험 과정에는 안전한", /실험|실습|약품|지시약/],
+    ],
+    taskText
+  );
+
+export const ownRecordRules = (taskText: string): string =>
+  onlyRelevant(
+    OWN_RECORD_RULES,
+    [
+      ['- 기사 "내용" 칸', /기사|스크랩|신문/],
+      ["- **행동·활동 기록표**", /기록표|행동\s*기록|활동\s*(?:기록|일지)/],
+      ["- **AI 챗봇 사용 기록**", /챗봇|AI|인공지능/],
+    ],
+    taskText
+  );
+
 /** [안내문의 작성 기준·양식·예시] 블록. 분석이 뽑은 writing_guide가 없으면 빈 문자열. */
 export function writingGuideBlock(guide: string | undefined): string {
   return guide?.trim() ? `\n[안내문의 작성 기준·양식·예시 — 안내문 사진의 채점 기준표·양식·예시에서 옮긴 것]\n${guide.trim()}\n` : "";
@@ -398,10 +440,10 @@ export const MULTI_DELIVERABLE_SEPARATION_RULE = `
 [여러 산출물이 섞인 경우 — 반드시 지킬 것]
 - [이 요소에 대한 설명]이 서로 다른 두 가지 이상의 산출물을 함께 요구하면(예를 들어
   카드형 요약과 편지를 동시에 요구하는 경우), 절대 하나의 글로 뭉뚱그리지 말고
-  마크다운 제목(##)으로 각 산출물을 명확히 구분해서 순서대로 작성할 것.
+  그 단계 안에서 "### 산출물 이름" 소제목으로 각 산출물을 구분해서 순서대로 작성할 것("##"는 단계 제목에만 쓴다).
 - 각 제목은 아래 예시 문구를 그대로 베끼지 말고, [이 요소에 대한 설명]에 실제로
   적힌 산출물 이름을 그대로 따서 지을 것 (예를 들어 설명에 "책처방전"이라고
-  쓰여 있으면 제목도 "## 책처방전"으로 — 예시로 든 다른 이름을 쓰지 말 것).
+  쓰여 있으면 제목도 "### 책처방전"으로 — 예시로 든 다른 이름을 쓰지 말 것).
 `.trim();
 
 // 모델이 글 끝에 "참고 각주 [1] …" 목록을 스스로 써 붙이면 번호가 실제 출처와 어긋나(실측: [3]을 BBC라 썼지만 실제 [3]은 위키백과) 학생이 가짜 출처를 제출하게 된다.

@@ -117,6 +117,7 @@ ${describeTask(params)}
   const res = await generate({
       label: "learning:subject-spec",
       role: "main",
+      effort: selectionEffort(),
       prompt: prompt,
       schema: SPEC_SCHEMA,
       temperature: 0,
@@ -176,6 +177,9 @@ export const VERIFY_SCHEMA: Schema = {
  * 통과 조건: 실제 종류가 과제의 대상 종류와 같고, 안내문 조건(constraints)을 직접 충족한다.
  * "주제와 관련 있다"는 통과 사유가 아니다.
  */
+/** 대상 선정 호출의 추론 강도. 짧은 판정·목록이라 minimal이면 된다. SELECTION_EFFORT=low로 예전. */
+export const selectionEffort = (): "minimal" | "low" => (process.env.SELECTION_EFFORT === "low" ? "low" : "minimal");
+
 export async function verifyCandidates(
   spec: SubjectSpec,
   names: string[]
@@ -203,6 +207,7 @@ ${names.map((n, i) => `${i + 1}. ${n}`).join("\n")}
   const res = await generate({
       label: "learning:verify-candidates",
       role: "main",
+      effort: selectionEffort(),
       prompt: prompt,
       schema: VERIFY_SCHEMA,
       temperature: 0,

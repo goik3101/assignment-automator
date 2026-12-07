@@ -292,6 +292,38 @@ export function ensureQuestionSteps<T extends { type: string; label: string; des
   return { steps: out, added };
 }
 
+// 학생이 추가 요청에서 **발표 원고나 발표 시간**을 말했는지. 안내문 글이 아니라 학생의 말만 본다(안내문의 "수업 중 발표"는 평가 방식일 수 있다).
+const SCRIPT_TIME = /(\d{1,2})\s*분(?:\s*(\d{1,2})\s*초)?(?:\s*[~∼–-]\s*\d{1,2}\s*분(?:\s*\d{1,2}\s*초)?)?/;
+const SCRIPT_ASKED = /발표\s*(?:원고|대본)|발표(?:\s*시간)?\s*(?:은|는|을|를)?\s*(?:약\s*)?\d{1,2}\s*분|\d{1,2}\s*분(?:\s*\d{1,2}\s*초)?\s*(?:이내(?:의|로)?|정도(?:의)?|짜리|분량(?:의)?)?\s*발표/;
+const SCRIPT_DECLINED = /(?:발표\s*)?(?:원고|대본)\s*(?:은|는|을|를)?\s*(?:없이|필요\s*(?:없|하지)|빼|제외|안\s*(?:해|함|써|만들)|(?:(?:내가|직접)\s*){1,2}(?:쓸|쓰|작성))|발표\s*(?:는|은)?\s*(?:안\s*(?:해|함)|하지\s*않|없)/;
+const HAS_SCRIPT = /발표\s*(?:원고|대본|문)|대본|스피치|연설문|\bscript\b/i;
+
+/**
+ * 학생이 발표를 요청했는데 **원고 단계가 없으면** 붙인다.
+ * 왜(2026-12-04 사용자 피드백 "발표는 2분 30초 이내로"): 같은 사진·같은 요청에 분석이 원고 단계를 만들기도 안 만들기도 했다(다시 돌린 2회 모두 없음).
+ * SCRIPT_STEP=off로 끈다.
+ */
+export function ensureScriptStep<T extends { type: string; label: string; description: string; required_items?: string[]; target_length?: { min: number; max: number; counts_spaces: boolean } }>(
+  els: T[],
+  studentWords: string | undefined
+): { steps: T[]; added: string | null } {
+  const words = (studentWords ?? "").trim();
+  if (process.env.SCRIPT_STEP === "off" || !words || !SCRIPT_ASKED.test(words) || SCRIPT_DECLINED.test(words)) return { steps: els, added: null };
+  if (els.some((e) => e.type === "text_submission" && (/발표|대본|스피치|말하기|연설/.test(e.label) || HAS_SCRIPT.test(e.description)))) return { steps: els, added: null };
+  const clause = words.split(/[\n.!?]|,(?!\d)/).find((c) => /발표/.test(c)) ?? words;
+  const time = SCRIPT_TIME.exec(clause)?.[0];
+  const minutes = time ? Number(SCRIPT_TIME.exec(time)![1]) + Number(SCRIPT_TIME.exec(time)![2] ?? 0) / 60 : 0;
+  const label = "발표 원고";
+  const step = {
+    type: "text_submission",
+    label,
+    description: `학생이 요청한 발표${time ? `(${time.replace(/\s+/g, " ")})` : ""}에서 말로 읽는 원고. 다른 단계에서 만드는 결과물의 핵심을 소개한다.`,
+    // 한국어 발표는 분당 약 240~300자(공백 포함)면 "이내"를 넘기지 않는다.
+    ...(minutes > 0 && minutes <= 30 ? { target_length: { min: Math.round(minutes * 240), max: Math.round(minutes * 300), counts_spaces: true } } : {}),
+  } as T;
+  return { steps: [...els, step], added: label };
+}
+
 /**
  * 안내문이 "후보 N개를 선정한다"고 **요구사항에는 적었는데 그것을 맡은 단계가 없으면** 앞에 하나 붙인다.
  * 왜(2026-12-03 고정 평가 세트, 과학-06): 같은 안내문을 분석할 때마다 "사전 활동: 지질명소 후보 선정" 단계가 있다 없다 한다 — 없는 실행은 후보 3곳이 결과물에서 통째로 빠졌다.
@@ -316,9 +348,99 @@ export function ensureCandidateStep<T extends { type: string; label: string; des
  * 왜(2026-12-03, 새 안내문 체육): 표 셋의 열 8개가 항목이 되어 "### 운동 전·중·후 안전 수칙 표: 단계" 같은 소제목 문단 8개가 나왔다(표 없음). TABLE_GROUP=off로 끈다.
  */
 const TABLE_ITEM = /^(.{2,30}?(?:표|체크리스트))\s*[:：]\s*(.{1,30})$/;
+/**
+ * 표의 **머리 칸**("실험 | 1 | 2 | 3")이 항목으로 흘러온 경우: 숫자뿐인 항목이 둘 이상이면 소제목이 아니라 열 번호다. 앞의 짧은 머리 칸과 뒤따르는 줄 이름("…(g)")까지 표 하나로 되접는다.
+ * 왜(2026-12-07 과학-07, 같은 사진 분석 2회 중 1회): 항목이 "실험·1·2·3·반응한 CaCO₃의 질량(g)…" 13개가 되어 "### 1" 같은 소제목과 열 13개짜리 표가 나왔다. 줄 이름은 뒤에 "…표"로 끝나는 항목이 있을 때만(경계가 보일 때만) 가져간다.
+ * TABLE_HEAD_FOLD=off로 끈다.
+ */
+function foldNumberedHeader(items: string[], label: string): { items: string[]; line: string | null } {
+  if (process.env.TABLE_HEAD_FOLD === "off") return { items, line: null };
+  const isNum = (t: string) => /^\d{1,2}$/.test(t.trim());
+  const i = items.findIndex((t, k) => isNum(t) && isNum(items[k + 1] ?? ""));
+  if (i < 0) return { items, line: null };
+  let j = i;
+  while (j < items.length && isNum(items[j])) j++;
+  const head = i > 0 && /^[^\d]{1,8}$/.test(items[i - 1].trim()) ? items[i - 1].trim() : null;
+  const start = head ? i - 1 : i;
+  let end = j;
+  const stop = items.findIndex((t, k) => k >= j && /표$/.test(t.trim()));
+  const rows = stop > j && stop - j <= 4 ? items.slice(j, stop).map((t) => t.trim()) : [];
+  if (rows.length) end = stop;
+  const name = `${head ?? "항목"} 기록표`;
+  const cols = [head ?? "구분", ...items.slice(i, j).map((t) => t.trim())];
+  const line = `표 칸: ${label} — ${name}: ${cols.join(" / ")}${rows.length ? `; 행은 ${rows.join(" / ")}` : ""}`;
+  return { items: [...items.slice(0, start), name, ...items.slice(end)], line };
+}
+
+export interface NoticeTable {
+  step: string;
+  name: string;
+  columns: string[];
+  rows?: string[];
+}
+
+/**
+ * 분석이 **구조로** 낸 표(core_task_info.tables)를 뒤 단계가 읽는 꼴("표 칸:" 줄 + 항목 정리)로 코드가 바꾼다.
+ *
+ * 왜(2026-12-08): 표를 담을 칸이 없어 모델이 열·줄 이름을 항목에 흩거나 설명 문장에 제각각 적었고, 같은 사진도 실행마다 모양이 달라
+ * 규칙이 하나씩 늘었다(TABLE_ITEM·번호 머리 칸·"표 칸" 두 지시). 모델은 열·줄만 말하고 문장과 항목은 코드가 만든다. ANALYZE_TABLES=off로 끈다.
+ *  · 표 말고 다른 칸이 없는 단계(단계 = 표 하나, 줄 이름 없음) → 항목 = 열 이름
+ *  · 그 밖(활동지 안의 표, 줄 이름이 있는 교차표) → 열·줄 이름 항목을 지우고 그 자리에 표 이름 하나
+ */
+export function applyNoticeTables<T extends { type?: string; label: string; required_items?: string[]; items_format?: string }>(elements: T[], tables: NoticeTable[] | undefined): { elements: T[]; lines: string[] } {
+  if (process.env.ANALYZE_TABLES === "off" || !tables?.length) return { elements, lines: [] };
+  const NUMBERING = /^\s*(?:\d{1,2}\s*[.)]|[①-⑩])\s*/;
+  const flat = (t: string) => t.replace(NUMBERING, "").replace(/[\s()\[\]·\/／,.:：—–①-⑩-]/g, "").replace(/(?:표|예시)+$/, "");
+  // 앞 번호와 ". "를 남기면 "표 칸" 줄이 거기서 문장 끝으로 잘린다(과학-07 "1. 탐구 실험 결과").
+  const clean = (t: string) => (t ?? "").replace(NUMBERING, "").replace(/[\/／]/g, "·").replace(/[:：;；—–]/g, " ").replace(/[.。](?=\s)/g, "").replace(/\s+/g, " ").trim().replace(/[.。]$/, "");
+  const texts = elements.filter((e) => !e.type || e.type === "text_submission");
+  const next = [...elements];
+  const lines: string[] = [];
+  const byStep = new Map<T, NoticeTable[]>();
+  for (const raw of tables) {
+    const columns = (raw.columns ?? []).map(clean).filter(Boolean);
+    // 날짜만 든 줄 이름은 채워진 예시 표의 값이다(정보-02 행동기록 예시의 4·30~5·6).
+    const listed = (raw.rows ?? []).map(clean).filter(Boolean).slice(0, 20);
+    const rows = listed.every((r) => /^\d{1,2}[\s·.월-]+\d{1,2}일?$/.test(r)) ? [] : listed;
+    const name = clean(raw.name).replace(/\s*[(\[]?예시[)\]]?$/, "").trim();
+    if (columns.length < 2 || columns.length > 10 || name.length < 2) continue;
+    const key = flat(raw.step ?? "");
+    const el = texts.find((e) => flat(e.label) === key) ?? texts.find((e) => key && (flat(e.label).includes(key) || key.includes(flat(e.label)))) ?? (texts.length === 1 ? texts[0] : undefined);
+    if (el) byStep.set(el, [...(byStep.get(el) ?? []), { step: el.label, name, columns, rows }]);
+  }
+  for (const [el, mine] of byStep) {
+    const items = el.required_items ?? [];
+    const owner = new Map<string, string>();
+    for (const t of mine) for (const cell of [t.name, ...t.columns, ...(t.rows ?? [])]) if (flat(cell) && !owner.has(flat(cell))) owner.set(flat(cell), t.name);
+    const outside = items.filter((i) => !owner.has(flat(i)));
+    const only = mine.length === 1 ? mine[0] : null;
+    let required: string[];
+    if (only && !only.rows?.length && outside.length === 0) required = only.columns;
+    else {
+      required = [];
+      for (const i of items) {
+        const name = owner.get(flat(i));
+        const v = name ?? i;
+        if (!required.includes(v)) required.push(v);
+      }
+      // 항목에 없던 표: 자료·결과 표는 그것을 묻는 서술 칸보다 앞에, 평가표는 맨 뒤에(안내문 순서).
+      const absent = mine.map((t) => t.name).filter((n) => !required.includes(n));
+      required = [...absent.filter((n) => !/평가/.test(n)), ...required, ...absent.filter((n) => /평가/.test(n))];
+    }
+    next[elements.indexOf(el)] = { ...el, required_items: required, items_format: "sections" };
+    for (const t of mine) lines.push(`표 칸: ${el.label} — ${t.name}: ${t.columns.join(" / ")}${t.rows?.length ? `; 행은 ${t.rows.join(" / ")}` : ""}`);
+  }
+  return { elements: next, lines };
+}
+
 export function foldTableColumnItems<T extends { label: string; required_items?: string[] }>(el: T): { el: T; lines: string[] } {
   const items = el.required_items ?? [];
   if (process.env.TABLE_GROUP === "off" || items.length < 2) return { el, lines: [] };
+  const head = foldNumberedHeader(items, el.label);
+  if (head.line) {
+    const rest = foldTableColumnItems({ ...el, required_items: head.items });
+    return { el: rest.el, lines: [head.line, ...rest.lines] };
+  }
   const groups = new Map<string, string[]>();
   for (const it of items) {
     const m = TABLE_ITEM.exec(it.trim());

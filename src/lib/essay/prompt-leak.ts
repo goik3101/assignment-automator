@@ -27,9 +27,33 @@ function dropEchoSentences(text: string): { text: string; dropped: number } {
   return { text: keep.join(" "), dropped };
 }
 
+// 출처 번호 대신 **말로 지어낸 출처 괄호**와 괄호만 있는 발표 시간 줄(2026-12-04 사용자 피드백, 음악 포스터: 출처 0개인데 문장마다
+// "(메시아 초연 관련 자료)"가 붙고, 470자 원고 끝에 "(발표 시간: 약 2분 20초)"). 문장 끝 바로 뒤에 붙은 것만 본다 — 출처 목록의 제목에 든
+// "(… 관련 자료)"(저장 결과물 2,238개에서 확인)는 앞뒤 모양이 달라 남는다. 시간은 모델이 셀 수 없어 줄을 지운다.
+const FAKE_REFERENCE = /(?<=[다요.!?])[ \t]*[(（][^()（）\n]{0,40}?(?:관련\s*자료(?:\s*(?:참조|참고))?|자료\s*(?:참조|참고)|(?:연도|초연|출처)[^()（）\n]{0,16}\s확인)[)）](?=\s*(?:[.!?]|$))/g;
+const SPOKEN_TIME_LINE = /^[ \t]*[(（]\s*(?:예상\s*)?(?:발표|낭독|소요)\s*시간[^()（）\n]{0,30}[)）][ \t]*$/;
+
 export function stripPromptLeaks(content: string): { content: string; fixed: number } {
   let fixed = 0;
   let out = content;
+  if (process.env.LEAK_CHECK !== "off") {
+    out = out
+      .split("\n")
+      .filter((line) => {
+        if (!SPOKEN_TIME_LINE.test(line)) return true;
+        fixed++;
+        return false;
+      })
+      .map((line) =>
+        /https?:\/\/|^\s*(?:\||#|\[\d+\])/.test(line)
+          ? line
+          : line.replace(FAKE_REFERENCE, () => {
+              fixed++;
+              return "";
+            })
+      )
+      .join("\n");
+  }
   if (process.env.LEAK_CHECK !== "off" && PROMPT_ECHO.test(out)) {
     const lines: string[] = [];
     for (const line of out.split("\n")) {

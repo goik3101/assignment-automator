@@ -88,3 +88,7 @@ test("천 단위 쉼표 숫자는 한 수로 읽고, 0~0 범위는 분량 지시
   assert.deepEqual(parseLengthConstraint("1500자 이내"), { min: 0, max: 1500 });
   assert.equal(parseLengthConstraint("0 words"), null);
 });
+
+test("발표 시간의 초도 더한다(2분 30초가 2분 분량이 되지 않게)", () => {
+  assert.deepEqual(p("2분 30초 이내"), { min: 675, max: 825, unit: undefined });
+});

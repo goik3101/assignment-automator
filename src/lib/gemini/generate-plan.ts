@@ -12,6 +12,7 @@ import {
   PERSPECTIVE_RULE,
   MULTI_DELIVERABLE_SEPARATION_RULE,
   FACTUAL_RIGOR_RULES,
+  CALCULATION_RULE,
   ACHIEVEMENT_INTERPRETATION_RULES,
   FORM_FIDELITY_RULES,
   writingGuideBlock,
@@ -296,6 +297,7 @@ ${fixes ? FORM_FIDELITY_RULES : ""}
 ${fixes ? visualPolicyInstruction(visualPolicy([...input.coreTaskInfo.requirements, input.coreTaskInfo.writing_guide ?? "", ...input.coreTaskInfo.task_elements.map((e) => e.description)]), element ? [element.label] : []) : ""}
 ${fixes && element && isOwnRecordStep(element) ? OWN_RECORD_RULES : ""}
 ${scope.factualRigor ? FACTUAL_RIGOR_RULES : ""}
+${scope.calculation ? CALCULATION_RULE : ""}
 ${scope.achievement ? ACHIEVEMENT_INTERPRETATION_RULES : ""}
 ${NO_META_COMMENTARY_RULE}
 ${NO_REFERENCE_LIST_RULE}

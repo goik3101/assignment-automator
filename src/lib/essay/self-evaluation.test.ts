@@ -44,3 +44,17 @@ test("통계를 인용한 문장·소제목·표 줄은 건드리지 않는다",
   const t = "### 계산 결과 12%[3]\n| 계산 결과 12% [3] |\n노인 빈곤율은 2023년 38.2%로 집계됐다.[4]";
   assert.equal(stripCalculationCitations(t).stripped, 0);
 });
+
+test("문장으로 매긴 자기 평가 점수도 비운다", () => {
+  const r = blankSelfEvaluationScores("계산 과정을 알기 쉽게 제시했는가? 평정은 2이다. 몰질량을 이용했다.");
+  assert.equal(r.blanked, 1);
+  assert.ok(r.content.includes("평정은 [직접 작성]이다"));
+  assert.equal(blankSelfEvaluationScores("영화의 평점은 4점이다.").blanked, 0);
+});
+
+test("자기 평가표의 평정 칸과 지어낸 기준 칸을 비운다", () => {
+  const t = ["| 평가 항목 | 평가 내용 · 평가 기준 | 평정 |", "| --- | --- | --- |", "| 태도 | 모둠에서 맡은 일을 수행했다. | 잘함 |", "| 지식 | 양적 관계를 설명할 수 있는가 | 3 |"].join(String.fromCharCode(10));
+  const r = blankSelfEvaluationScores(t);
+  assert.ok(r.content.includes("| 태도 | (활동지에 인쇄된 기준) | (      ) |"), r.content);
+  assert.ok(r.content.includes("| 지식 | 양적 관계를 설명할 수 있는가 | (      ) |"), r.content);
+});

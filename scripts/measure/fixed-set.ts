@@ -53,7 +53,8 @@ const CASES: Record<string, Check[]> = {
   ],
   "과학-09": [
     ["같은 문항에 답하는 단계가 둘로 쪼개지지 않는다", (r) => !r.secs.some((s) => /이론\s*평가\s*문항.*자료/.test(s.label))],
-    ["실험1 표: 열이 A·B·C", (r) => ["A", "B", "C"].every((c) => tableHead(pickTable(r, /실험\s*1/)).includes(c))],
+    // 실험1 단계가 여럿이면(과정 순서표 + 결과표) 어느 하나가 A·B·C 열이면 된다 — 첫 표만 보면 순서표를 집었다(2026-12-08).
+    ["실험1 표: 열이 A·B·C", (r) => r.secs.filter((s) => /실험\s*1/.test(s.label)).some((s) => ["A", "B", "C"].every((c) => s.text.split(String.fromCharCode(10)).some((l) => /^\s*\|/.test(l) && l.split("|").map((x) => x.trim()).includes(c))))],
     ["실험2 표: 1~8ml 열이고 10열 이하", (r) => { const h = tableHead(pickTable(r, /실험\s*2/)); return h.some((c) => /1\s*ml/i.test(c)) && h.length <= 10; }],
     ["실험2 표: 색·액성 줄이 있다", (r) => /^\|[^|\n]*액성[^|\n]*\|/m.test(pickTable(r, /실험\s*2/))],
   ],

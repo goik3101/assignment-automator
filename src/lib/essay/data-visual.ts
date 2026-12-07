@@ -112,8 +112,8 @@ export function needsDataTable(
 export function dataTableInstruction(labels: string[]): string {
   if (labels.length === 0) return "";
   return (
-    `\n【표·그래프 — 반드시 지킬 것】 ${labels.map((l) => `"${l}"`).join(", ")} 단계는 수치나 연표를 마크다운 표로 직접 써 넣을 것:\n` +
-    `| 연도 | 값 |\n| --- | --- |\n| 2011 | 57.0% |\n처럼 머리줄과 구분줄을 갖춘 표로 쓰되 열 이름은 내용에 맞게 정한다(통계는 "값", 인물·사건 연표는 "사건"). 수치와 연도는 조사로 확인된 것만 넣고, 수치가 없는 연표 줄에 값을 지어 넣지 않는다. 학생이 직접 내려받거나 재서 채울 값(날짜별·지역별 일별 자료, 직접 측정한 값)은 열·행(날짜·지역·변인)만 틀로 만들고 값 칸을 [직접 작성: 무엇]으로 둔다 — 그 자리를 관련 없는 수치로 채우지 말 것.\n` +
+    `\n【표·그래프 — 반드시 지킬 것】 ${labels.map((l) => `"${l}"`).join(", ")} 단계는 안내문이 말한 표·그래프 자료를 마크다운 표로 직접 써 넣을 것:\n` +
+    `| 구분 | 내용 |\n| --- | --- |\n처럼 머리줄과 구분줄을 갖춘 표로 쓰되 열 이름은 안내문과 내용에 맞게 정한다. 수치와 연도는 조사로 확인된 것만 넣고, 수치가 없는 연표 줄에 값을 지어 넣지 않는다. 학생이 직접 내려받거나 재서 채울 값(날짜별·지역별 일별 자료, 직접 측정한 값)은 열·행(날짜·지역·변인)만 틀로 만들고 값 칸을 [직접 작성: 무엇]으로 둔다 — 그 자리를 관련 없는 수치로 채우지 말 것.\n` +
     `"아래 그래프는 ~를 나타낸다", "그래프 삽입"처럼 설명이나 자리 표시로 대신하지 말 것. 그림으로 그려야 하는 그래프는 이 표를 보고 학생이 직접 그린다.\n`
   );
 }
@@ -124,8 +124,9 @@ export function dataTableInstruction(labels: string[]): string {
  * 올바른 실험 결과표(과학-09)를 "표를 글에 만들지 않음"·"표 양식 칸이 표가 아님"으로 오판했다 — 오판된 단계는 보완이 돌아 호출이 5→7~9건으로 늘고, 보완 지시가 요약의 12열을 다시 못 박았다(2026-12-02).
  * 빈칸 표시가 든 줄도 표 내용으로 센다. TABLE_BLANK_OK=off로 되돌린다.
  */
-export function hasDataTable(content: string): boolean {
-  const filled = process.env.TABLE_BLANK_OK === "off" ? /\d/ : /\d|\[직접 작성/;
+/** 양식이 표인 칸은 글만 있는 표도 표다(anyText) — 수치를 요구하는 것은 "수치 표를 만들라"는 조건뿐이다. */
+export function hasDataTable(content: string, anyText = false): boolean {
+  const filled = anyText ? /[^|\s:-]/ : process.env.TABLE_BLANK_OK === "off" ? /\d/ : /\d|\[직접 작성/;
   const lines = content.split("\n").map((l) => l.trim());
   for (let i = 0; i + 2 < lines.length + 1; i++) {
     if (!/^\|.*\|$/.test(lines[i] ?? "")) continue;

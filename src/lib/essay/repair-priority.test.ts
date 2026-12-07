@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GRACE_MS, describeMust, honestyRepairOn, mustRepairs, onlyMustAffordable, type Rewrite } from "./repair-priority.ts";
+import { GRACE_MS, describeMust, honestyRepairOn, mustRepairs, onlyMustAffordable, repairWaitMs, type Rewrite } from "./repair-priority.ts";
 
 const withEnv = (v: string | undefined, fn: () => void) => {
   const old = process.env.HONESTY_REPAIR;
@@ -63,4 +63,10 @@ test("남은 시간이 보완 한 번보다 적으면 반드시 고칠 것만 �
 
 test("추가 시간은 보완 한 번(실측 4.8초)이 끝날 만큼은 된다", () => {
   assert.ok(GRACE_MS >= 5000);
+});
+
+test("보완 대기 시간은 시작 시점부터 센다 — 생성이 오래 걸려도 필수 보완을 버리지 않는다", () => {
+  assert.equal(repairWaitMs(1, 25_000, 8000), 8000);
+  assert.equal(repairWaitMs(30_000, 20_000, 8000), 18_000);
+  assert.equal(repairWaitMs(1, 25_000, 0), 0);
 });

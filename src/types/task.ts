@@ -87,6 +87,8 @@ export interface CoreTaskInfo {
    * `analyze:boxes` 전용 질문이 내고, 켜져 있으면 글쓰기 호출에 사진을 함께 보낸다(quality-flags.ts visualPhotoOn). 없으면 거짓으로 본다.
    */
   has_visual_material?: boolean;
+  /** 학생이 안내문 사진의 칸에 이미 써 둔 초안(essay/student-draft.ts). 조사·글쓰기가 이 내용을 살린다. 과제 임베딩에는 넣지 않는다. */
+  student_draft?: { box: string; text: string }[];
   /** 칸마다 누가 채우는가(essay/slot-spec.ts). SLOT_SPEC=on일 때만 분석이 낸다 — 학생 사실·붙임 칸은 생성 뒤 자리 표시로 바꾼다. */
   slot_owners?: { step: string; item?: string; who: "ai" | "student_view" | "student_fact" | "student_choice" | "attach" | "exam_day" }[];
 }

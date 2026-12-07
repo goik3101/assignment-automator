@@ -37,7 +37,33 @@ export function blankSelfEvaluationScores(content: string): { content: string; b
       inBlock = false; // 다음 소제목
     }
   }
-  return { content: lines.join("\n"), blanked };
+  // 평정·평점 열이 있는 표(자기 평가표): 점수는 학생이 매기고, "평가 기준" 칸은 활동지에 인쇄된 것이다 —
+  // AI가 "잘함"을 채우고 기준 칸에 "모둠에서 맡은 일을 수행했다" 같은 하지 않은 일을 썼다(과학-07 실행 2026-12-08).
+  for (let i = 1; i < lines.length; i++) {
+    if (!/^\s*\|[\s:|-]+\|\s*$/.test(lines[i])) continue;
+    const head = lines[i - 1].split("|").map((c) => c.trim());
+    const rating = head.findIndex((c) => /^(?:평정|평점|자기\s*평가)$/.test(c));
+    if (rating < 0) continue;
+    const criteria = head.findIndex((c) => /평가\s*(?:기준|내용)/.test(c));
+    for (let j = i + 1; j < lines.length && /^\s*\|/.test(lines[j]); j++) {
+      const cells = lines[j].split("|");
+      if (cells[rating]?.trim() && !/^\s*(?:\(|\[직접|□)/.test(cells[rating])) {
+        cells[rating] = " (      ) ";
+        blanked++;
+      }
+      if (criteria > 0 && /(?:었|였|했|겠)다|[었였했]으며/.test(cells[criteria] ?? "")) {
+        cells[criteria] = " (활동지에 인쇄된 기준) ";
+        blanked++;
+      }
+      lines[j] = cells.join("|");
+    }
+  }
+  // 문장으로 점수를 말한 것("평정은 2이다")도 학생이 매길 점수다(과학-07 실행 2026-12-08).
+  const joined = lines.join("\n").replace(/((?:평정|자기\s*평가\s*점수)(?:은|는)\s*)(?:[1-5]\s*점?|[ABC상중하])(?=(?:이다|입니다|이며|이고|[\s.,]))/g, (_m, head) => {
+    blanked++;
+    return `${head}[직접 작성]`;
+  });
+  return { content: joined, blanked };
 }
 
 /** "계산"이라고 스스로 밝힌 문장 + 숫자·단위. 통계를 인용한 문장은 보통 "계산"이라고 말하지 않는다. */

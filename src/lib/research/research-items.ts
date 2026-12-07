@@ -96,7 +96,9 @@ function tableHeadings(content: string): string[] {
 
 // 이름·제목·명칭을 적는 칸은 한두 낱말이 정상이다 — 12자 미만이라고 비었다고 하면 거짓 경고다(2026-11-16, 값 칸을 값만 남기게 한 뒤 가정-01에서 드러남).
 // 단원명·학번·학년·과목도 값 칸이다(2026-11-19 수학-02: "수열과 금융"이 6자라 "단원명이 비었다"는 거짓 경고가 떴다).
-const SHORT_VALUE_ITEM = /명칭|이름|제목|저자|지은이|출판사|서명|도서|단원|학번|학년|과목|교과/;
+// "주제·등장 인물·인터뷰 대상·장소" 칸은 한 줄 값이다 — 다른 규칙(bibliographic-fields)은 이 칸을 한 줄로 줄이는데 여기서는 짧다고 "비었다"고 했다(2026-12-08).
+// "주제 선정 이유"처럼 풀어 쓰는 칸은 이름 전체가 맞지 않아 해당하지 않는다.
+const SHORT_VALUE_ITEM = /명칭|이름|제목|저자|지은이|출판사|서명|도서|단원|학번|학년|과목|교과|^(?:발표\s*|탐구\s*)?주제$|^등장\s*인물$|^(?:인터뷰\s*)?대상$|^장소$/;
 
 export function findMissingItems(content: string, requiredItems: string[]): string[] {
   const blocks = splitByH3(content);

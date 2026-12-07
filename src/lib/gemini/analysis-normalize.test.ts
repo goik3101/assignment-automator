@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dropInterrogativeItems, forceTextSubmissionIfNoExternalHint as force, fallbackSubject, isInterrogativeItemList, isSuspiciousSubject } from "./analysis-normalize.ts";
+import { dropInterrogativeItems, ensureScriptStep, forceTextSubmissionIfNoExternalHint as force, fallbackSubject, isInterrogativeItemList, isSuspiciousSubject, applyNoticeTables } from "./analysis-normalize.ts";
 
 test("외부 제작 표지가 없으면 글 제출로 통일한다(표·그래프 계획, 기획서, 보고서)", () => {
   assert.equal(force({ type: "external_production", label: "표(계획/작성)", description: "주차별 저축액 표를 만든다" }, "실생활 수학 탐구 보고서").type, "text_submission");
@@ -150,4 +150,55 @@ test("다른 평가 영역을 적은 요구사항 줄은 뺀다(사회-04: 독�
   assert.deepEqual(withoutOtherAreaNotes(core).requirements, ["관심 요소 3가지를 고를 것."]);
   const same = { requirements: ["독서 감상문을 쓸 것."] };
   assert.equal(withoutOtherAreaNotes(same), same);
+});
+
+const posterOnly = [{ type: "text_submission", label: "헨델 소개 자료", description: "작곡가 소개를 담은 자료" }];
+test("학생이 발표 시간을 말했는데 원고 단계가 없으면 붙인다(2026-12-04 사용자 피드백)", () => {
+  const r = ensureScriptStep(posterOnly, "발표는 2분 30초 이내로 사람이 쓴거처럼");
+  assert.equal(r.added, "발표 원고");
+  assert.equal(r.steps.length, 2);
+  assert.deepEqual((r.steps[1] as { target_length?: unknown }).target_length, { min: 600, max: 750, counts_spaces: true });
+  assert.match(r.steps[1].description, /2분 30초/);
+  for (const t of ["발표 원고도 써줘", "3분 발표 할거야", "5분 이내로 발표해야 해"]) assert.equal(ensureScriptStep(posterOnly, t).added, "발표 원고", t);
+});
+test("발표를 말하지 않았거나 원고가 필요 없다고 했거나 이미 있으면 그대로", () => {
+  for (const t of [undefined, "", "사람이 쓴거처럼", "발표 PPT에 넣을거야", "발표 대본은 필요 없어", "원고는 내가 직접 쓸게, 발표는 3분", "발표는 안 해"]) assert.equal(ensureScriptStep(posterOnly, t).added, null, String(t));
+  const has = [...posterOnly, { type: "text_submission", label: "발표 대본", description: "3분 말하기" }];
+  assert.equal(ensureScriptStep(has, "발표는 3분").added, null);
+  assert.equal(ensureScriptStep([{ type: "text_submission", label: "소개하기", description: "3분 발표 원고를 쓴다" }], "발표는 3분").added, null);
+  process.env.SCRIPT_STEP = "off";
+  try {
+    assert.equal(ensureScriptStep(posterOnly, "발표는 3분").added, null);
+  } finally {
+    delete process.env.SCRIPT_STEP;
+  }
+});
+
+test("구조로 받은 표: 활동지 안의 교차표는 칸 이름 항목을 표 이름 하나로 모은다", () => {
+  const els = [{ type: "text_submission", label: "활동지", required_items: ["실험", "반응한 질량(g)", "발생한 질량(g)", "느낀 점", "지식", "태도"] }];
+  const r = applyNoticeTables(els, [
+    { step: "활동지", name: "탐구 실험 결과", columns: ["실험", "1", "2", "3"], rows: ["반응한 질량(g)", "발생한 질량(g)"] },
+    { step: "활동지", name: "자기 평가표", columns: ["평가 항목", "평정"], rows: ["지식", "태도"] },
+  ]);
+  assert.deepEqual(r.elements[0].required_items, ["탐구 실험 결과", "느낀 점", "자기 평가표"]);
+  assert.equal(r.lines[0], "표 칸: 활동지 — 탐구 실험 결과: 실험 / 1 / 2 / 3; 행은 반응한 질량(g) / 발생한 질량(g)");
+});
+
+test("구조로 받은 표: 단계가 곧 표면 항목은 열 이름이다", () => {
+  const els = [{ type: "text_submission", label: "인구 구조 분석", required_items: ["유소년 부양비"] }];
+  const r = applyNoticeTables(els, [{ step: "인구 구조 분석", name: "분석표", columns: ["유소년 부양비", "노년 부양비"], rows: [] }]);
+  assert.deepEqual(r.elements[0].required_items, ["유소년 부양비", "노년 부양비"]);
+});
+
+test("구조로 받은 표: 이름의 번호·마침표 때문에 줄이 잘리지 않는다", () => {
+  const els = [{ type: "text_submission", label: "활동지", required_items: ["1. 탐구 실험 결과", "느낀 점"] }];
+  const r = applyNoticeTables(els, [{ step: "활동지", name: "1. 탐구 실험 결과", columns: ["실험", "1", "2"], rows: ["질량(g)"] }]);
+  assert.deepEqual(r.elements[0].required_items, ["탐구 실험 결과", "느낀 점"]);
+  assert.equal(r.lines[0], "표 칸: 활동지 — 탐구 실험 결과: 실험 / 1 / 2; 행은 질량(g)");
+});
+
+test("구조로 받은 표: 채워진 예시 표의 날짜는 줄 이름이 아니고, 빗금·가운뎃점 차이는 같은 칸이다", () => {
+  const els = [{ type: "text_submission", label: "행동기록", required_items: ["행동 기록 예시", "구체적 실행(질문/탐색)"] }];
+  const r = applyNoticeTables(els, [{ step: "행동기록", name: "행동 기록 예시", columns: ["날짜", "구체적 실행(질문·탐색)"], rows: ["4·30", "5·1"] }]);
+  assert.deepEqual(r.elements[0].required_items, ["날짜", "구체적 실행(질문·탐색)"]);
 });

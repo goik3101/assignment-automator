@@ -68,6 +68,22 @@ const SOURCE_ITEM = /출처|참고\s*(?:문헌|자료|도서\s*목록)|reference
 /** 체크 표시 칸(○△×)은 □, 붙임은 [붙임], 글을 쓰는 칸은 직접 작성 빈칸. */
 const cellMark = (who: SlotOwner, name: string): string => (who === "attach" ? " [붙임] " : /[○◯△▲×✕]/.test(name) ? " □ " : " [직접 작성] ");
 
+/** 학생이 재거나 표시하는 값인가(숫자·○△×·짧은 관찰). 긴 글 칸(평가 기준·설명)은 값이 아니라 틀이라 남긴다. */
+const isRecordedValue = (cell: string): boolean => {
+  const t = cell.replace(/\[\d+\]/g, "").trim();
+  // 나눗셈·등식이 든 칸은 계산 방법(틀)이다 — "m₁ g ÷ 100.09 g/mol"까지 비우면 학생이 받을 풀이가 사라진다(과학-07 실행 2026-12-08).
+  if (!t || /^\[(?:직접|붙임|붙일)|^□$/.test(t) || /[÷=]/.test(t)) return false;
+  return /[○◯△▲×✕✓✔]/.test(t) || t.length <= 15 || (/\d/.test(t) && t.length <= 30);
+};
+
+/** 줄 이름을 담는 열(머리글이 "구분·항목·지시약…")은 표의 틀이다 — 지우면 학생이 무엇을 재야 하는지 사라진다(과학-09의 BTB·페놀프탈레인). */
+const LABEL_HEAD = /^\s*(?:구분|항목|평가\s*항목|분류|지시약|내용|이름|순서|번호|실험)\s*$/;
+const labelColumns = (lines: string[], row: number): Set<number> => {
+  for (let i = row; i > 0; i--)
+    if (SEPARATOR.test(lines[i])) return new Set(lines[i - 1].split("|").flatMap((c, k) => (LABEL_HEAD.test(c) ? [k] : [])));
+  return new Set();
+};
+
 /**
  * 학생만 아는 사실(student_fact)과 붙임(attach) 칸을 글에서 자리 표시로 바꾼다. 나머지(ai·감상·선택·당일)는 건드리지 않는다
  * — 감상·선택은 초안이 쓸모가 있다("지어내지도 비우지도 말고", 2026-10-29). 항목이 표의 열이면 그 열의 값 칸만, 소제목이면 본문만 바꾼다.
@@ -87,15 +103,19 @@ export function applySlotOwners(content: string, step: string, owners: SlotOwner
       if (!/^\s*\|/.test(lines[j]) || SEPARATOR.test(lines[j]) || SEPARATOR.test(lines[j + 1] ?? "")) continue;
       const cells = lines[j].split("|");
       if (cells.length < 3 || !same(cells[1], name)) continue;
-      for (let c = 2; c < cells.length - 1; c++) cells[c] = cellMark(o.who, name);
+      const frame = labelColumns(lines, j);
+      for (let c = 2; c < cells.length - 1; c++)
+        if (!frame.has(c) && isRecordedValue(cells[c])) {
+          cells[c] = cellMark(o.who, name);
+          hit = true;
+        }
       lines[j] = cells.join("|");
-      hit = true;
     }
     // 표의 열 이름이 이 항목이면 그 열의 값만 비운다
     for (let i = 1; i < lines.length; i++) {
       if (!SEPARATOR.test(lines[i])) continue;
       const col = lines[i - 1].split("|").findIndex((c) => c.trim() && same(c, name));
-      if (col < 0) continue;
+      if (col < 0 || LABEL_HEAD.test(lines[i - 1].split("|")[col])) continue; // 줄 이름 열은 틀이다
       for (let j = i + 1; j < lines.length && /^\s*\|/.test(lines[j]); j++) {
         const cells = lines[j].split("|");
         if (col < cells.length - 1) cells[col] = cellMark(o.who, name);
@@ -111,7 +131,26 @@ export function applySlotOwners(content: string, step: string, owners: SlotOwner
         let end = i + 1;
         while (end < lines.length && !/^\s*#{1,4}\s/.test(lines[end])) end++;
         const body = lines.slice(i + 1, end).join("\n").trim();
-        if (body && !/^\[(?:붙일\s*자료|직접\s*작성)[^\]]*\]$/.test(body)) {
+        // **표가 있는 칸은 틀을 남기고 값만 비운다** — 통째로 "[직접 작성: 자기 평가표]" 한 줄로 바꾸면 학생이 채울 표 자체가 사라진다(과학-07, 2026-12-08).
+        const sep = lines.findIndex((l, k) => k > i && k < end && SEPARATOR.test(l));
+        if (sep > 0) {
+          for (let j = sep + 1; j < end && /^\s*\|/.test(lines[j]); j++) {
+            const cells = lines[j].split("|");
+            const frame = labelColumns(lines, j);
+            for (let c = 2; c < cells.length - 1; c++)
+              if (!frame.has(c) && isRecordedValue(cells[c])) {
+                cells[c] = cellMark(o.who, name);
+                hit = true;
+              }
+            lines[j] = cells.join("|");
+          }
+          // 표 밖에서 숫자로 결과를 말하는 줄은 지어낸 기록이다.
+          for (let j = end - 1; j > i; j--)
+            if (!/^\s*\|/.test(lines[j]) && /\d/.test(lines[j]) && !/\[(?:직접|붙일)/.test(lines[j])) {
+              lines.splice(j, 1);
+              hit = true;
+            }
+        } else if (body && !/^\[(?:붙일\s*자료|직접\s*작성)[^\]]*\]$/.test(body)) {
           lines.splice(i + 1, end - i - 1, "", mark(o, name), "");
           hit = true;
         }
@@ -121,4 +160,30 @@ export function applySlotOwners(content: string, step: string, owners: SlotOwner
     if (hit) blanked.push(name);
   }
   return { content: lines.join("\n"), blanked };
+}
+
+/**
+ * 표의 줄·열 이름을 소제목으로 또 만들고 본문은 빈칸뿐인 것은 지운다 — 같은 칸이 두 번 보인다
+ * (과학-07: 실험 기록표 아래 "### 발생한 CO₂의 질량(g)" + "[직접 작성: …]").
+ */
+export function dropEchoBlankHeadings(content: string): { content: string; dropped: string[] } {
+  const lines = content.split("\n");
+  const names = new Set(lines.filter((l) => /^\s*\|/.test(l) && !SEPARATOR.test(l)).flatMap((l) => l.split("|").map((c) => norm(c)).filter(Boolean)));
+  const out: string[] = [];
+  const dropped: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*#{2,4}\s+(.*)$/.exec(lines[i]);
+    if (m && names.has(norm(m[1]))) {
+      let end = i + 1;
+      while (end < lines.length && !/^\s*(?:#{1,4}\s|\|)/.test(lines[end])) end++;
+      const body = lines.slice(i + 1, end).join(" ").trim();
+      if (/^\[직접\s*작성[^\]]*\]$/.test(body)) {
+        dropped.push(m[1]);
+        i = end - 1;
+        continue;
+      }
+    }
+    out.push(lines[i]);
+  }
+  return { content: out.join("\n"), dropped };
 }

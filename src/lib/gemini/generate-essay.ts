@@ -17,14 +17,16 @@ import {
   ACHIEVEMENT_INTERPRETATION_RULES,
   researchMaterialRules,
   REPORT_SECTION_RULES,
-  FORM_FIDELITY_RULES,
+  formFidelityRules,
+  CALCULATION_RULE,
   writingGuideBlock,
-  OWN_RECORD_RULES,
+  ownRecordRules,
   NO_REFERENCE_LIST_RULE,
   NO_STEP_REPETITION_RULE,
   sourceEconomyRule,
 } from "./prompts";
 import { findMissingItems, isOrganizedByQuestionNumbers, parseResearchItems } from "@/lib/research/research-items";
+import { isBoardNoticeTitle } from "@/lib/links/source-quality";
 import { buildSourceList, insertCitationMarkers, stripInvalidCitationMarkers, tidyOutputText } from "./citations";
 import { validateSources, getCachedPageText, isPartialPageText } from "@/lib/links/validate-sources";
 import {
@@ -61,12 +63,13 @@ import { stripAsciiArt, stripImageMarkup } from "@/lib/essay/ascii-art";
 import { boxLengthBlock, boxLengths, boxOverflowRepairText, boxOverflows } from "@/lib/essay/box-lines";
 import { submittedLength } from "@/lib/essay/submitted-length";
 import { providedMaterialsBlock, researchFocusLine } from "@/lib/essay/provided-materials";
+import { draftResearchLine, studentDraftBlock } from "@/lib/essay/student-draft";
 import { mergeGuideFields } from "@/lib/essay/guide-fields";
 import { bookForm, bookFormBlock, bookThreadBlock, isReadingActivity } from "@/lib/essay/book-form";
 import { residualsAfterRepair } from "@/lib/essay/repair-check";
 import { blankCaptureCells, blankPastedMetadata, normalizeAttachmentSlot } from "@/lib/essay/paste-slot";
 import { plainMath } from "@/lib/essay/plain-math";
-import { applySlotOwners, slotSpecOn } from "@/lib/essay/slot-spec";
+import { applySlotOwners, slotSpecOn, dropEchoBlankHeadings } from "@/lib/essay/slot-spec";
 import { blankInventedTextbookPage, blankUnverifiedReferenceBook } from "@/lib/essay/reference-slot";
 import { restoreHeadingBreaks } from "@/lib/essay/heading-breaks";
 import { blankSelfEvaluationScores, stripCalculationCitations } from "@/lib/essay/self-evaluation";
@@ -101,7 +104,7 @@ import { assignWorks, distinctWorkCount, distinctWorkLine } from "@/lib/essay/di
 import { renumberAcrossSections } from "@/lib/essay/section-citations";
 import { countEvidenceItems, evidenceItemsRepairText, evidenceSectionText, evidenceWritingBlock, findSourceSubjectSentences, findUsePlanSentences, sourceSubjectRepairText, evidenceDepthOn, thinEvidenceItems, thinEvidenceRepairText, usePlanRepairText } from "@/lib/essay/evidence-items";
 import { allCompoundItemsByStep, compoundItemBlock, compoundRepairText, missingParts, sectionTextFor } from "@/lib/essay/compound-items";
-import { tableSpecs, tableFormBlock, tableGroups, tableGroupBlock, groupsOutsideTables, tableStepLine, tableFormRepairText } from "@/lib/essay/table-form";
+import { labelIsTable, tableSpecs, tableFormBlock, tableGroups, tableGroupBlock, groupsOutsideTables, tableStepLine, tableFormRepairText } from "@/lib/essay/table-form";
 import { stripAdminLeak, isScoringStep } from "@/lib/essay/admin-leak";
 import { leanWritePrompt } from "@/lib/essay/lean-write";
 import { isInterviewStep, reportLikeAnswers, interviewVoiceRepairText, interviewVoiceOn } from "@/lib/essay/interview-voice";
@@ -110,7 +113,7 @@ import { looksLikeAskingPermission, JSON_ONLY_REMINDER, researchRetryOn } from "
 import { findSourceVoiceSentences, sourceVoiceRepairText } from "@/lib/essay/source-voice";
 import { findOutOfRange, findTimeRange, outOfRangeRepairText, timeRangeBlock } from "@/lib/essay/time-range";
 import { findUncitedFigures, uncitedFigureRepairText } from "@/lib/essay/uncited-figures";
-import { GRACE_MS, describeMust, mustRepairs, onlyMustAffordable, type Rewrite } from "@/lib/essay/repair-priority";
+import { GRACE_MS, describeMust, mustRepairs, onlyMustAffordable, repairWaitMs, type Rewrite } from "@/lib/essay/repair-priority";
 import {
   bannedVisualRepairText,
   dataTableInstruction,
@@ -679,7 +682,33 @@ function taskBoxLengths(elements: CoreTaskInfo["task_elements"], core: CoreTaskI
   return boxLengthOn() ? boxLengths(elements.map((e) => e.label), core.writing_guide, core.requirements) : [];
 }
 
-function buildPrompt(input: GenerateEssayInput, elements: CoreTaskInfo["task_elements"], notes: ResearchNotes | null = null): string {
+// 작성 규칙 2 — 남의 정보·이름 빈칸 규칙은 사람에게 쓰거나 사람을 지어내는 글에만 준다(prompt-scope personAndPerspective).
+const PERSON_INFO_RULE = `2. 어떤 단계를 쓰려면 학생 본인이 아닌 제3자의 실제 정보(예: 무작위로 뽑은
+   친구의 고민 원문)가 필요할 수 있다. 그 정보가 위 [학생이 추가로 입력한
+   지침]에 있다면 반드시 그 내용을 써서 완성할 것. 이름을 제외한 정보(고민
+   내용, 상황 등)는 "[여기에 ~~ 넣으세요]"처럼 미루지 말고, 지침에 있는 실제 내용으로 채우거나 그 내용을 바탕으로 자연스럽게
+   완성할 것. 실존 인물의 "이름"만은 예외 — 단, 그 인물에게 직접 말을 거는
+   글(편지 등)에서만 아래 [실존 인물 이름 처리] 규칙에 따라 이름을 모르면
+   지어내지 말고 "[이름]"으로 빈칸 처리할 것. 그 인물에 "대해" 3인칭으로
+   서술하는 단계(고민 분석 등)에서는 이 빈칸을 쓰지 말고 그냥 "친구"로
+   지칭할 것 — [실존 인물 이름 처리] 규칙의 C 항목 참고.
+   이름이 아닌 다른 핵심 정보 자체가 지침에 전혀 없어서 이 단계를 도저히 쓸
+   수 없는 경우에만, 그 단계 본문 맨 앞에 "[자료부족: 무엇이 필요한지 한 줄]"
+   이라고 적을 것 (다른 용도로는 이 표기를 절대 쓰지 말 것).
+   대괄호는 각주 번호(이 지시문이 정한 형식), 이 지시문이 정한 자리 표시("[직접 작성: …]"·
+   "[붙일 자료: …]"), "[자료부족: ...]", "[이름]"에만 쓸 것. "[2차시 원문]", "[친구가 알려준
+   정보]"처럼 어떤 내용의 출처를 표시하려고 스스로 새 대괄호 표기를 지어내지
+   말 것 — 그런 건 그냥 각주 없이 자연스러운 문장으로 쓸 것.`;
+const BRACKET_RULE = `2. 대괄호는 각주 번호(이 지시문이 정한 형식)와 이 지시문이 정한 자리 표시("[직접 작성: …]"·"[붙일 자료: …]")에만 쓸 것 — 스스로 새 대괄호 표기를
+   지어내지 말 것. 핵심 정보 자체가 없어 그 단계를 도저히 쓸 수 없는 경우에만 본문 맨 앞에 "[자료부족: 무엇이 필요한지 한 줄]"이라고 적을 것.`;
+
+/** 필수 항목 가운데 이름이 "…표"인 칸은 문단 규칙의 대상이 아니다(table-form labelIsTable — 발표·목표는 제외). */
+const tableItemNote = (items: string[]): string => {
+  const names = items.filter(labelIsTable);
+  return names.length ? `\n  ${names.map((n) => `"${n}"`).join("·")} 칸은 문단이 아니라 마크다운 표 한 개로 쓴다(열·줄은 작성 기준에 적힌 그대로).` : "";
+};
+
+function buildPrompt(input: GenerateEssayInput, elements: CoreTaskInfo["task_elements"], notes: ResearchNotes | null = null, searchless = false): string {
   const continuityBlock = input.previousOutputText
     ? `
 【중요 — 반드시 지킬 것】
@@ -829,7 +858,9 @@ ${input.previousOutputText}
     : { allowed: [], banned: [] };
   const visualBlock = visualPolicyInstruction(visuals, elements.filter((e) => inferDeliverableForm(e) || isSceneLikeElement(e)).map((e) => e.label));
   // 학생이 직접 수행한 것을 적는 단계(자료 수집·조사 기록)는 "지어내지도, 비우지도 않기" 규칙을 따로 준다(own-activity.ts).
-  const ownRecordBlock = qualityFixesOn() && elements.some(isOwnRecordStep) ? `\n${OWN_RECORD_RULES}\n` : "";
+  // 과제에 있는 일의 규칙만 넣기 위해 안내문 글 전체를 한 번 모은다(prompts.ts onlyRelevant).
+  const taskText = [input.subject, input.coreTaskInfo.topic, ...input.coreTaskInfo.requirements, input.coreTaskInfo.writing_guide ?? "", input.instructions ?? "", ...elements.flatMap((e) => [e.label, e.description, ...(e.required_items ?? [])])].join(" ");
+  const ownRecordBlock = qualityFixesOn() && elements.some(isOwnRecordStep) ? `\n${ownRecordRules(taskText)}\n` : "";
   // 안내문이 "근거 N가지 이상"을 요구하면 글도 세어지게 나와야 한다 — 조사에만 전하고 글쓰기에는 안 전하고 있었다(evidence-items.ts).
   const writeEvidence = evidenceSlotsOn()
     ? planEvidence(
@@ -956,6 +987,7 @@ ${input.previousOutputText}
         .map(
           (el) =>
             `- "${el.label}" 단계의 필수 항목(이 순서대로): ${el.required_items!.join(" → ")}` +
+            tableItemNote(el.required_items!) +
             (!fixes || sceneEls.includes(el) ? "" : answerSheetEls.includes(el) ? `\n  이 단계는 문제마다 답을 적는 답안지다. 문제마다 요구된 답을 쓴다(문제가 요구하지 않은 해설·배경은 덧붙이지 말 것. 이 설명을 소제목에 적지 말 것).` : reportEls.includes(el) ? `\n  이 단계는 제출용 글이다. 항목마다 문단으로 쓴다(이 설명을 소제목에 적지 말 것).${itemShareNote(el.required_items, { boxes: input.coreTaskInfo.form_boxes, requirements: input.coreTaskInfo.requirements, boxLimited: formRequirementsOn() && hasSizeLimit(requirementsForElement(el, input.coreTaskInfo.requirements, input.coreTaskInfo.writing_guide, elements.map((e) => e.label))) })}` : `\n  이 단계는 조사 자료다. 항목마다 사실을 정리한다(이 설명을 소제목에 적지 말 것).`)
         )
         .join("\n") +
@@ -1027,7 +1059,7 @@ ${continuityBlock}너는 한국 고등학생이 수행평가로 제출할 글을
 ${requirementsText}
 [작성해야 할 단계들]
 ${sectionsBlock}
-${fixes ? writingGuideBlock(guideText) : ""}${defaultLengthBlock}${boxBlock}${formLimitBlock}${buildTitleFieldBlock(elements)}${structuredBlock}${sceneBlock}${briefBlock}${sourceItemBlock}${flowingBlock}${newspaperBlock}${formRulesBlock}${dataTableBlock}${tableBlock}${visualBlock}${ownRecordBlock}${evidenceItemBlock}${providedMaterialsBlock(input.coreTaskInfo.provided_materials)}${compoundBlock}${timeBlock}${bookFormBlockText}${bookThreadText}${languageBlock}${input.instructions ? `[학생이 추가로 입력한 지침 — 특정 단계에 필요한 실제 정보(예: 무작위로 뽑은 친구의 고민 원문, 실제 자료 등)가 여기 포함되어 있을 수 있으니 반드시 확인해서 해당 단계에 반영할 것]\n${input.instructions}` : ""}
+${fixes ? writingGuideBlock(guideText) : ""}${defaultLengthBlock}${boxBlock}${formLimitBlock}${buildTitleFieldBlock(elements)}${structuredBlock}${sceneBlock}${briefBlock}${sourceItemBlock}${flowingBlock}${newspaperBlock}${formRulesBlock}${dataTableBlock}${tableBlock}${visualBlock}${ownRecordBlock}${evidenceItemBlock}${providedMaterialsBlock(input.coreTaskInfo.provided_materials)}${studentDraftBlock(input.coreTaskInfo.student_draft)}${compoundBlock}${timeBlock}${bookFormBlockText}${bookThreadText}${languageBlock}${input.instructions ? `[학생이 추가로 입력한 지침 — 특정 단계에 필요한 실제 정보(예: 무작위로 뽑은 친구의 고민 원문, 실제 자료 등)가 여기 포함되어 있을 수 있으니 반드시 확인해서 해당 단계에 반영할 것]\n${input.instructions}` : ""}
 ${(notes?.book ?? input.presetBook) ? `[처방/추천할 책이 이미 정해짐 — 반드시 그대로 따를 것] 책을 언급/추천/처방하는 단계에서는 반드시 다음 책을 그대로 쓸 것: 『${(notes?.book ?? input.presetBook)!.title}』${(notes?.book ?? input.presetBook)!.author ? ` (저자: ${(notes?.book ?? input.presetBook)!.author})` : ""}. 이미 주제 적합성과 추천 다양성을 함께 고려해 선택된 책이니 다른 책으로 바꾸지 말 것.` : ""}
 ${input.avoidanceInstruction ? `[다양성 확보를 위한 회피 지시 — 반드시 반영할 것]\n${input.avoidanceInstruction}` : ""}
 ${input.recentBookGuidance && !input.presetBook ? `\n${input.recentBookGuidance}\n` : ""}
@@ -1039,51 +1071,31 @@ ${input.revisionInstructions ? `[재생성 요청 — 학생이 이전 결과물
 1. 모든 단계는 하나의 이야기 흐름 안에서 자연스럽게 이어지되, 등장인물 이름·
    구체적 사실(책 제목, 저자, 인용구 등)은 전체 단계에 걸쳐 완전히 일관되게
    유지할 것 — 한 단계에서 정한 이름/사실을 다른 단계에서 절대 바꾸지 말 것.
-2. 어떤 단계를 쓰려면 학생 본인이 아닌 제3자의 실제 정보(예: 무작위로 뽑은
-   친구의 고민 원문)가 필요할 수 있다. 그 정보가 위 [학생이 추가로 입력한
-   지침]에 있다면 반드시 그 내용을 써서 완성할 것. 이름을 제외한 정보(고민
-   내용, 상황 등)는 절대 "[여기에 ~~ 넣으세요]" 같은 대괄호 빈칸을 남기지
-   말고, 지침에 있는 실제 내용으로 채우거나 그 내용을 바탕으로 자연스럽게
-   완성할 것. 실존 인물의 "이름"만은 예외 — 단, 그 인물에게 직접 말을 거는
-   글(편지 등)에서만 아래 [실존 인물 이름 처리] 규칙에 따라 이름을 모르면
-   지어내지 말고 "[이름]"으로 빈칸 처리할 것. 그 인물에 "대해" 3인칭으로
-   서술하는 단계(고민 분석 등)에서는 이 빈칸을 쓰지 말고 그냥 "친구"로
-   지칭할 것 — [실존 인물 이름 처리] 규칙의 C 항목 참고.
-   이름이 아닌 다른 핵심 정보 자체가 지침에 전혀 없어서 이 단계를 도저히 쓸
-   수 없는 경우에만, 그 단계 본문 맨 앞에 "[자료부족: 무엇이 필요한지 한 줄]"
-   이라고 적을 것 (다른 용도로는 이 표기를 절대 쓰지 말 것).
-   대괄호는 오직 세 가지 용도로만 쓸 것: 검색 결과 각주(반드시 [1], [2]처럼
-   순수 숫자만), 위에서 설명한 "[자료부족: ...]" 표기, 그리고 [실존 인물
-   이름 처리] 규칙에 따른 "[이름]" 표기. "[2차시 원문]", "[친구가 알려준
-   정보]"처럼 어떤 내용의 출처를 표시하려고 스스로 새 대괄호 표기를 지어내지
-   말 것 — 그런 건 그냥 각주 없이 자연스러운 문장으로 쓸 것.
+${scope.personAndPerspective ? PERSON_INFO_RULE : BRACKET_RULE}
 3. 맨 위에 불릿 3줄로 전체 내용을 요약해서 먼저 제시할 것 (학생이 스스로 검증할
    수 있도록 — 글의 "내용"만 요약하고, 어떻게 썼는지에 대한 언급은 절대 넣지 말 것).
    본문에 실제로 없는 내용(예: 본문 계산에서 명시적으로 제외한 조건, 본문이
    언급하지 않은 결과나 수치)을 요약에서 새로 지어내 넣지 말 것 — 요약은
    반드시 본문에 실제로 쓴 내용만 압축한 것이어야 한다.
 4. 그 요약 바로 다음 줄부터 구분선이나 "본문" 같은 라벨 없이 곧바로 첫 단계로 이어서 쓸 것.
-5. 안내문·요구사항에 명시된 항목(예: "인상 깊은 구절"처럼 특정 요소를 포함하라는
-   지시)은 검증 성공 여부와 상관없이 절대 통째로 생략하지 말 것. 검증되면 아래
-   규칙대로 직접 인용해서 채우고, 검증이 안 되면 아래 규칙대로 패러프레이즈로
-   바꿔서라도 반드시 그 항목을 채울 것 — "항목을 아예 안 쓰는 것"은 어떤 경우에도
-   올바른 대응이 아니다.
+5. 안내문·요구사항에 명시된 항목은 어떤 경우에도 통째로 생략하지 말 것.${wantsExcerpt ? " 책 속 구절이 검증되면 아래 규칙대로 직접 인용하고, 검증이 안 되면 패러프레이즈로 그 항목을 채울 것." : ""}
 
-${notes ? "" : searchRulesBlock}
+${notes || searchless ? "" : searchRulesBlock}
 ${ANTI_AI_TONE_RULES}
-${fixes ? FORM_FIDELITY_RULES : ""}
+${fixes ? formFidelityRules(taskText) : ""}
 ${scope.factualRigor ? FACTUAL_RIGOR_RULES : ""}
+${scope.calculation ? CALCULATION_RULE : ""}
 ${scope.achievement ? ACHIEVEMENT_INTERPRETATION_RULES : ""}
 ${COPYRIGHT_RULES}
 ${NO_META_COMMENTARY_RULE}
 ${notes ? "" : NO_REFERENCE_LIST_RULE}
-${notes ? "" : sourceEconomyRule(requiredSourceCount([...input.coreTaskInfo.requirements, ...elements.map((e) => e.description)]), !!input.presetBook)}
+${notes || searchless ? "" : sourceEconomyRule(requiredSourceCount([...input.coreTaskInfo.requirements, ...elements.map((e) => e.description)]), !!input.presetBook)}
 ${elements.length > 1 || structuredEls.length > 0 ? NO_STEP_REPETITION_RULE : ""}
-${CITATION_JUDGMENT_RULE}
+${notes || searchless ? "" : CITATION_JUDGMENT_RULE}
 ${scope.personAndPerspective ? PERSPECTIVE_RULE : ""}
 ${scope.personAndPerspective ? REAL_PERSON_NAME_RULE : ""}
-${MULTI_DELIVERABLE_SEPARATION_RULE}
-${notes ? `${factSheetRules()}${studentExcerptState(input.instructions) === "provided" ? "\n- 예외: 학생이 제작 전 질문에서 직접 준 책 속 구절은 학생이 원문에서 옮긴 것이다. '인상 깊은 구절' 항목에는 그 문장을 큰따옴표로 한 글자도 바꾸지 말고 그대로 쓰되 각주 번호는 붙이지 않는다." : studentExcerptState(input.instructions) === "later" ? "\n- 책 속 구절은 학생이 나중에 직접 쓰겠다고 했다. '인상 깊은 구절' 항목에는 \"[직접 작성: 책에서 직접 고른 인상 깊은 구절 — 원문 그대로 옮겨 적을 것]\" 한 줄만 두고 그 항목에는 다른 말을 쓰지 않는다." : ""}${notes.excerpt?.verified ? "\n- 예외: [사실 노트]의 「책 속 구절(원문 확인됨)」 문장은 원문이 확인됐다. '인상 깊은 구절' 같은 항목에서는 이 문장을 큰따옴표로 한 글자도 바꾸지 말고 그대로 인용하고 그 번호를 붙인다. 다른 책 속 문장은 따옴표로 인용하지 말 것." : notes.excerpt ? "\n- 책 속 구절은 확인하지 못했다. '인상 깊은 구절' 항목에는 구절을 지어내지 말고, 줄거리·감상을 구절처럼 쓰지도 말고, 구절 자리에 \"[직접 작성: 책에서 직접 고른 인상 깊은 구절 — 원문 그대로 옮겨 적을 것]\" 한 줄만 두고 그 항목에는 다른 말을 쓰지 않는다. 이 책이 친구의 고민과 이어지는 이유는 책 소개·추천 이유 항목에 사실 노트의 내용으로 쓴다." : ""}
+${elements.some((el) => !el.required_items?.length && !tableLabels.has(el.label)) ? MULTI_DELIVERABLE_SEPARATION_RULE : ""}
+${notes ? `${isBookPrompt || notes.book ? factSheetRules() : factSheetRules().split("\n").filter((l) => !l.startsWith("- 책을 다루는 글이면")).join("\n")}${studentExcerptState(input.instructions) === "provided" ? "\n- 예외: 학생이 제작 전 질문에서 직접 준 책 속 구절은 학생이 원문에서 옮긴 것이다. '인상 깊은 구절' 항목에는 그 문장을 큰따옴표로 한 글자도 바꾸지 말고 그대로 쓰되 각주 번호는 붙이지 않는다." : studentExcerptState(input.instructions) === "later" ? "\n- 책 속 구절은 학생이 나중에 직접 쓰겠다고 했다. '인상 깊은 구절' 항목에는 \"[직접 작성: 책에서 직접 고른 인상 깊은 구절 — 원문 그대로 옮겨 적을 것]\" 한 줄만 두고 그 항목에는 다른 말을 쓰지 않는다." : ""}${notes.excerpt?.verified ? "\n- 예외: [사실 노트]의 「책 속 구절(원문 확인됨)」 문장은 원문이 확인됐다. '인상 깊은 구절' 같은 항목에서는 이 문장을 큰따옴표로 한 글자도 바꾸지 말고 그대로 인용하고 그 번호를 붙인다. 다른 책 속 문장은 따옴표로 인용하지 말 것." : notes.excerpt ? "\n- 책 속 구절은 확인하지 못했다. '인상 깊은 구절' 항목에는 구절을 지어내지 말고, 줄거리·감상을 구절처럼 쓰지도 말고, 구절 자리에 \"[직접 작성: 책에서 직접 고른 인상 깊은 구절 — 원문 그대로 옮겨 적을 것]\" 한 줄만 두고 그 항목에는 다른 말을 쓰지 않는다. 이 책이 친구의 고민과 이어지는 이유는 책 소개·추천 이유 항목에 사실 노트의 내용으로 쓴다." : ""}
 
 [사실 노트]
 ${factSheetText(notes.facts)}` : ""}
@@ -1388,6 +1400,9 @@ function tablesFor(input: GenerateEssayInput, elements: CoreTaskInfo["task_eleme
   return tableFormOn() ? tableSpecs(elements, input.coreTaskInfo.writing_guide, input.coreTaskInfo.requirements) : [];
 }
 
+/** 검색을 강제하지 않는 과제를 같은 글쓰기 길로 보낼지. NOSEARCH_WRITE=legacy면 예전 길. */
+const directWriteOn = (): boolean => process.env.NOSEARCH_WRITE !== "legacy";
+
 export function writeEffort(): "minimal" | "low" {
   return process.env.ESSAY_WRITE_EFFORT === "low" ? "low" : "minimal";
 }
@@ -1470,7 +1485,7 @@ ${bookBlock}${input.presetSubject ? `[다룰 대상 — 이 대상만 조사할 
 - 고등학교 교과서·수업에서 다루는 수준의 사실을 고를 것. 대학 교재 수준의 이론·수치(예: 반응 엔탈피 값, 전문 학술 용어)는 안내문이 요구하지 않으면 담지 말 것.`
       : ""
   }
-- 검색으로 확인한 사실만 쓴다. 사실 10~14개를, 위 각 단계·항목마다 최소 2개씩 고르게 담을 것.${evidenceBlock ? "" : " 논설·토론이면 찬성·반대 양쪽 근거를 함께 담을 것."}${workCount > 0 ? `\n- 이 과제는 작품 ${workCount}개를 골라 차시마다 각각 쓴다. 그 책에 **실제로 수록된 작품의 제목 ${workCount}개 이상**을 서로 다른 사실로 담고(출처 페이지에 적힌 제목만), 작품 제목은 「」로 감쌀 것.` : ""}
+- 검색으로 확인한 사실만 쓴다. 사실 10~14개를, 위 각 단계·항목마다 최소 2개씩 고르게 담을 것.${evidenceBlock ? "" : " 논설·토론이면 찬성·반대 양쪽 근거를 함께 담을 것."}${workCount > 0 ? `\n- 이 과제는 작품 ${workCount}개를 골라 차시마다 각각 쓴다. 그 책에 **실제로 수록된 작품의 제목 ${workCount}개 이상**을 서로 다른 사실로 담고(출처 페이지에 적힌 제목만), 작품 제목은 「」로 감쌀 것. 그 작품마다 **무엇을 노래하거나 이야기하는지**(화자·상황·정서·핵심 소재를 해설 자료에서 확인한 내용, 원문 인용은 금지)도 사실로 담을 것 — 제목만 알면 감상을 쓸 수 없다.` : ""}
 - 각 사실은 한국어 한 문장으로, 연도·수치·이름 같은 확인 가능한 값을 포함한다. 출처에 없는 값은 쓰지 않는다.${
     qualityFixesOn()
       ? `
@@ -1478,7 +1493,7 @@ ${bookBlock}${input.presetSubject ? `[다룰 대상 — 이 대상만 조사할 
 - 사실 문장은 사실 자체를 평서문으로 쓴다("1769년 제임스 와트가 증기기관을 개량했다."). "이 글은 ~라고 지적한다", "해당 기사에서 인용되었다", "~라고 보고하고 있다"처럼 출처를 주어로 쓰지 말고, 괄호 속 해석·평가를 덧붙이지 말 것.`
       : ""
   }
-${researchFocusLine(input.coreTaskInfo.provided_materials)}- **검색어는 그 주제를 다루는 자료가 실제로 쓰인 언어로 쓴다.** 한국의 역사·사회·인물·제도·지역을 다루는 과제면 **한국어로 검색**하고 우리나라 기관·교과 자료(국사편찬위원회·국가기록원·우리역사넷·공공 통계 등)를 먼저 찾는다. 영어로 검색하면 한국사 사실이 거의 안 걸리고(실측 2026-11-09: 한국사 신문에서 영어 검색만 해 사실 4개·출처 1개로 끝났다) 학생이 확인하기 어려운 외국 자료가 출처가 된다. 과제를 영어로 써야 하거나 대상이 외국 제품·인물·기관이면 그 언어로 검색한다.${currentOutputLang() === "en" && process.env.EN_SEARCH_LANG !== "off" ? " **이 결과물은 영어로 제출한다** — 영어 검색어와 영어 자료(해외 공공기관·학술·공식 문서)를 우선하고, 한국어 검색어·한국어 자료는 주제가 한국 고유일 때만 쓴다(영어 화면 사용자가 읽을 수 없는 출처가 된다)." : ""}
+${researchFocusLine(input.coreTaskInfo.provided_materials)}${draftResearchLine(input.coreTaskInfo.student_draft)}- **검색어는 그 주제를 다루는 자료가 실제로 쓰인 언어로 쓴다.** 한국의 역사·사회·인물·제도·지역을 다루는 과제면 **한국어로 검색**하고 우리나라 기관·교과 자료(국사편찬위원회·국가기록원·우리역사넷·공공 통계 등)를 먼저 찾는다. 영어로 검색하면 한국사 사실이 거의 안 걸리고(실측 2026-11-09: 한국사 신문에서 영어 검색만 해 사실 4개·출처 1개로 끝났다) 학생이 확인하기 어려운 외국 자료가 출처가 된다. 과제를 영어로 써야 하거나 대상이 외국 제품·인물·기관이면 그 언어로 검색한다.${currentOutputLang() === "en" && process.env.EN_SEARCH_LANG !== "off" ? " **이 결과물은 영어로 제출한다** — 영어 검색어와 영어 자료(해외 공공기관·학술·공식 문서)를 우선하고, 한국어 검색어·한국어 자료는 주제가 한국 고유일 때만 쓴다(영어 화면 사용자가 읽을 수 없는 출처가 된다)." : ""}
 - 같은 사실을 중복하지 말고, 서로 다른 신뢰도 높은 페이지(공식 기관·원문·신뢰 매체 우선)에서 고른다. 위키형·블로그·동영상은 다른 근거가 없을 때만.
 - 기관·포털의 첫 화면 주소(예: https://www.me.go.kr/ , .../main.do)는 근거가 될 수 없다. 그 사실이 실제로 적힌 보도자료·통계표·기사 페이지의 주소를 쓸 것.
 - url은 검색 중 실제로 열어 본 페이지 주소여야 하고, title은 그 페이지 제목이다.${grouped ? " 같은 페이지에서 나온 사실은 한 항목의 facts에 모아 url과 title을 한 번만 쓴다." : ""}
@@ -1723,7 +1738,7 @@ async function generateOnce(
         })(),
         lengthLines: lengthGuideLines(elements, lengthCtxOf(input.coreTaskInfo)),
       })
-    : buildPrompt(input, elements, notes);
+    : buildPrompt(input, elements, notes, !notes && !wantSearch && directWriteOn());
   if (lean) console.log(`[generateEssay] 얇은 경로(안내문 사진 ${input.noticeImages?.length}장, 프롬프트 ${prompt.length}자 — 기본 경로는 보통 1만자 이상)`);
   // 안내문에 그림·표가 실려 있으면(analyze:boxes의 visuals) 기본 경로의 글쓰기 호출에 사진을 함께 준다 — 요약은 그림을 글로 옮기지 못한다(quality-flags.ts visualPhotoOn).
   // 프롬프트는 그대로이고 사진과 한 줄만 더한다. 얇은 경로는 이미 사진을 주므로 겹치지 않는다.
@@ -1743,15 +1758,19 @@ async function generateOnce(
   let preAnnotated: string;
   let stageB: Awaited<ReturnType<typeof generate>> | null;
 
-  if (notes) {
+  // **검색을 강제하지 않는 과제(창작·계산·출제)도 같은 글쓰기 길을 탄다**(2026-12-08). 따로 있던 `stepA`는 글쓰기 모델이 아니라 main(mini)으로,
+  // 안내문 사진 없이("첨부 사진의 표 그대로"라고 말하면서), 단계별 지시 없이 썼다. NOSEARCH_WRITE=legacy로 예전 길.
+  const writeDirect = !notes && !wantSearch && directWriteOn();
+  if (notes || writeDirect) {
+    const facts = notes?.facts ?? [];
     // 근거 페이지 확인(HTTP·본문 받기)은 글쓰기와 겹치지 않으므로 글쓰기와 동시에 돌린다.
-    const urls = [...new Set(notes.facts.map((f) => f.url))];
+    const urls = [...new Set(facts.map((f) => f.url))];
     const prefetch = validateSources(urls.map((url, i) => ({ n: i + 1, title: "", url, url_valid: null })));
     // 단계가 여러 개면 단계별로 동시에 쓴다(parallel-write.ts — ESSAY_PARALLEL_WRITE=off로 한 번에 쓰기).
     let writes: Awaited<ReturnType<typeof generate>>[];
     // 단계가 하나뿐이면 단계별 동시 쓰기가 안 걸린다 — 필수 항목이 넉넉하면 항목을 나눠 동시에 쓴다(parallel-write.ts).
     const soloItemGroups =
-      !lean && labels.length === 1 && process.env.ESSAY_ITEM_PARALLEL !== "off" && elements[0]?.items_format === "sections"
+      !lean && !!notes && labels.length === 1 && process.env.ESSAY_ITEM_PARALLEL !== "off" && elements[0]?.items_format === "sections"
         ? itemGroups(elements[0]?.required_items)
         : [];
     if (soloItemGroups.length > 1) {
@@ -1813,7 +1832,7 @@ ${itemWriteInstruction(labels[0], group, all, i === 0, stepTarget)}`),
         labels,
         distinctWorkCount([...input.coreTaskInfo.requirements, ...input.coreTaskInfo.task_elements.map((e) => e.description)]),
         input.instructions ? [input.instructions] : [],
-        notes.facts.map((f) => f.fact)
+        facts.map((f) => f.fact)
       );
       if (workPlan.size > 0) console.log(`[generateEssay] 차시별 작품 배정: ${[...workPlan.entries()].map(([l, w]) => `${l}=${w}`).join(" / ")}`);
       // 자료 수집류(문단형)만 항목별 몫을 알려 준다 — 메모형(불릿)과 보고서형은 해당 없음(parallel-write.ts materialShareLine).
@@ -1866,16 +1885,16 @@ ${parallelWriteInstruction(l, labels, l === labels[0], targetOf(l), materialItem
     // 노트의 사실과 숫자가 겹치는 문장에만 붙이고, 뒤의 문장↔출처 대조가 틀린 연결을 다시 걸러낸다.
     {
       const before = (written.match(/\[F\d+\]/g) ?? []).length;
-      const rec = attachFactMarkers(written, notes.facts);
+      const rec = attachFactMarkers(written, facts);
       written = rec.text;
       if (rec.attached > 0) console.log(`[generateEssay] 번호가 빠진 수치 문장 ${rec.attached}개에 사실 번호를 붙임(글쓰기가 붙인 것 ${before}개)`);
     }
-    let mapped = mapFactMarkers(written, notes.facts);
+    let mapped = mapFactMarkers(written, facts);
     // 조사는 됐는데(사실 N개) 글쓰기가 사실 번호를 하나도 안 붙이면 출처 0개짜리 글이 나간다.
     // 실측(2026-11-02, 공통영어2): 사실 12개를 넘겼는데 본문각주=0·사용한 출처=0이었다 —
     // 영어로 쓰는 단계에서 [F1] 표기를 통째로 빼먹는다. 번호만 다시 붙이게 글쓰기를 1회만 더 돌린다.
-    if (sourceRetryOn() && mapped.sources.length === 0 && notes.facts.length > 0) {
-      console.warn(`[generateEssay] 글쓰기가 사실 번호를 하나도 안 붙임(사실 ${notes.facts.length}개) — 번호를 붙이게 1회 재시도`);
+    if (sourceRetryOn() && mapped.sources.length === 0 && facts.length > 0) {
+      console.warn(`[generateEssay] 글쓰기가 사실 번호를 하나도 안 붙임(사실 ${facts.length}개) — 번호를 붙이게 1회 재시도`);
       const retry = await generate({
         label: "generateEssay:write",
         role: "write",
@@ -1883,8 +1902,8 @@ ${parallelWriteInstruction(l, labels, l === labels[0], targetOf(l), materialItem
         effort: writeEffort(),
       });
       if (retry.text?.trim()) {
-        const retryText = attachFactMarkers(retry.text, notes.facts).text;
-        const retryMapped = mapFactMarkers(retryText, notes.facts);
+        const retryText = attachFactMarkers(retry.text, facts).text;
+        const retryMapped = mapFactMarkers(retryText, facts);
         console.warn(`[generateEssay] 재시도 결과: 출처 ${mapped.sources.length}개 → ${retryMapped.sources.length}개`);
         if (retryMapped.sources.length > mapped.sources.length) {
           written = retryText;
@@ -1894,7 +1913,7 @@ ${parallelWriteInstruction(l, labels, l === labels[0], targetOf(l), materialItem
     }
     const checked = await prefetch;
     // 책 과제: 서지(제목·저자)가 인용 페이지 본문에 실제로 있으면 코드로 확인 — 별도의 검색 기반 저자 확인(약 10~16초)을 생략한다.
-    if (notes.book) {
+    if (notes?.book) {
       notes.bookVerified = confirmBookFromPages(
         notes.facts,
         (u) => getCachedPageText(u) ?? getCachedPageText(checked[urls.indexOf(u)]?.url ?? ""),
@@ -1908,13 +1927,13 @@ ${parallelWriteInstruction(l, labels, l === labels[0], targetOf(l), materialItem
     const byUrl = new Map(urls.map((u, i) => [normalizeUrl(u), checked[i]]));
     validatedSources = mapped.sources.map((src) => {
       const v = byUrl.get(normalizeUrl(src.url));
-      return { n: src.n, title: src.title, url: v?.url ?? src.url, url_valid: v?.url_valid ?? null, tier: v?.tier };
+      return { n: src.n, title: src.title, url: v?.url ?? src.url, url_valid: v?.url_valid ?? null, tier: isBoardNoticeTitle(src.title) ? ("weak" as const) : v?.tier };
     });
     annotated = mapped.text;
     preAnnotated = annotated;
     stageB = null;
     console.log(
-      `[generateEssay] 조사→글쓰기: 사실=${notes.facts.length}개 사용한 출처=${mapped.sources.length}개 모르는번호=${mapped.unknown} 본문각주=${(mapped.text.match(/\[\d+\]/g) ?? []).length} model=${write.provider}/${write.model}`
+      `[generateEssay] ${notes ? "조사→글쓰기" : "검색 없이 글쓰기"}: 사실=${facts.length}개 사용한 출처=${mapped.sources.length}개 모르는번호=${mapped.unknown} 본문각주=${(mapped.text.match(/\[\d+\]/g) ?? []).length} model=${write.provider}/${write.model}`
     );
   } else {
     // 조사가 이미 검색을 쓰고 실패한 뒤의 대체 경로면 검색 상한을 낮추고, "출처 인용 0개" 재시도는 하지 않는다
@@ -1925,7 +1944,7 @@ ${parallelWriteInstruction(l, labels, l === labels[0], targetOf(l), materialItem
       generate({
         label: "generateEssay:stepA",
         role: "main",
-        prompt: p,
+        prompt: withPhotos(p),
         // 도구를 붙이면 강제하지 않아도 모델이 쓴다 — 조사가 필요 없는 과제에는 아예 넘기지 않는다(2026-11-14).
         search: search.tool ? { force: wantSearch, maxCalls: researchFailed ? 2 : 4 } : undefined,
       });
@@ -2455,10 +2474,11 @@ async function generateEssayImpl(
    * 이제는 "지금까지 쓴 시간 + 이 보완의 예상 시간"이 목표(기본 30초) 안에 들어오는지로 본다.
    * optional은 한 번 더 들어올 자리를 남긴다(필수 보완이 뒤에 올 수 있다).
    */
-  /** 남은 시간 안에 끝나지 않으면 버린다(원문 유지). 호출 자체를 멈출 수는 없어 요금은 나가지만, 30초는 지킨다. */
-  const withDeadline = async <T>(what: string, p: Promise<T>, fallback: T, extraMs = 0): Promise<T> => {
-    const room = totalBudgetMs + extraMs - (Date.now() - start);
+  /** 기다릴 시간 안에 끝나지 않으면 버린다(원문 유지). 기다릴 시간이 없으면 **부르지 않는다**(repair-priority.ts repairWaitMs). */
+  const withDeadline = async <T>(what: string, run: () => Promise<T>, fallback: T, extraMs = 0): Promise<T> => {
+    const room = repairWaitMs(totalBudgetMs, Date.now() - start, extraMs);
     if (room <= 0) return fallback;
+    const p = run();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<T>((resolve) => {
       timer = setTimeout(() => {
@@ -3039,7 +3059,8 @@ async function generateEssayImpl(
     for (const el of elements) {
       if (!needsDataTable(el, input.coreTaskInfo.requirements, input.coreTaskInfo.writing_guide, elements.length === 1, elements)) continue;
       const sec = attempt.sections.find((s) => s.label === el.label);
-      if (!sec || hasDataTable(sec.content)) continue;
+      // 그 칸이 표 양식이면 숫자를 요구하지 않는다(글만 있는 비교표를 "표를 안 만듦"으로 보고 다시 쓰게 했다).
+      if (!sec || hasDataTable(sec.content, tablesFor(input, elements).some((t) => t.label === el.label))) continue;
       console.warn(`[generateEssay] 표·그래프를 글에 만들지 않음 label="${el.label}"`);
       activityRewrites.push({ label: el.label, instruction: dataTableRepairText(el.label), must: "notice" });
     }
@@ -3049,7 +3070,7 @@ async function generateEssayImpl(
   if (fixes) {
     for (const t of tables) {
       const sec = attempt.sections.find((x) => x.label === t.label);
-      if (!sec || hasDataTable(sec.content)) continue;
+      if (!sec || hasDataTable(sec.content, true)) continue;
       console.warn(`[generateEssay] 표 양식 칸이 표가 아님 label="${t.label}"`);
       activityRewrites.push({ label: t.label, instruction: tableFormRepairText(t.label, t), must: "notice" });
     }
@@ -3208,7 +3229,7 @@ async function generateEssayImpl(
       const beforeRepair = attempt.sections.map((s) => ({ label: s.label, content: s.content }));
       attempt = await withDeadline(
         "단계 부분 보완",
-        repairLocally(attempt, elements, useGaps, tight || !repetitionIssue ? [] : repeatedPairs, useRewrites),
+        () => repairLocally(attempt, elements, useGaps, tight || !repetitionIssue ? [] : repeatedPairs, useRewrites),
         attempt,
         criticalRepair ? GRACE_MS : 0
       );
@@ -3859,6 +3880,10 @@ async function generateEssayImpl(
             content = owned.content;
           }
         }
+        {
+          const echo = dropEchoBlankHeadings(content);
+          if (echo.dropped.length > 0) content = echo.content;
+        }
         // 교과서의 특정 쪽·문제 번호는 학생이 가진 책에만 있다 — 안내문·지침·출처가 말하지 않은 쪽은 빈칸으로(reference-slot.ts blankInventedTextbookPage).
         {
           const core = input.coreTaskInfo;
@@ -4311,12 +4336,13 @@ async function generateEssayImpl(
   // **검색 도구를 아예 붙이지 않은 과제도 출처 0개가 정상이다**(2026-11-14): 학생이 문제를 내고 채점
   //  기준을 만드는 과제는 조사할 사실이 없어 우리가 도구를 떼고 돌린다 — 찾을 길을 막아 놓고 "근거가 없다"고
   //  경고하면 거짓 경고다(search-policy.ts의 factSearchReason).
-  const noSearchTool = !factSearchReason(
+  const searched = factSearchReason(
     input.coreTaskInfo.topic,
     ...input.coreTaskInfo.requirements,
     ...elements.flatMap((e) => [e.label, e.description]),
     input.instructions
-  ).tool;
+  );
+  const noSearchTool = !searched.tool || (!searched.search && directWriteOn());
   if (
     attempt.sources.length === 0 &&
     !materialsGiven &&
@@ -4326,6 +4352,11 @@ async function generateEssayImpl(
     console.error(`[generateEssay] ⚠ 출처 0개로 끝남 — 확인할 사실 주장이 있는데 근거가 하나도 없다 (단계 ${attempt.sections.length}개)`);
   else if (attempt.sources.length === 0 && materialsGiven)
     console.log(`[generateEssay] 출처 0개 — 안내문이 자료를 실어 준 과제라 정상(provided_materials ${input.coreTaskInfo.provided_materials?.length}건)`);
+  // 한자가 답인 과제: 분석이 사진의 글자를 잘못 읽는 일이 있고(甘詞→甘語) 사진을 글쓰기에 함께 줘도 2/2 그대로였다 — 학생이 대조하게 알린다.
+  if (attempt.sections[0] && (input.coreTaskInfo.provided_materials ?? []).some((m) => /[一-鿿]{4,}/.test(m))) {
+    const note = "한자와 독음은 사진에서 옮겨 적은 것이라 비슷한 글자가 틀릴 수 있어요. 외우기 전에 안내문 원본과 한 번 대조해 주세요.";
+    attempt = { ...attempt, sections: attempt.sections.map((s, i) => (i === 0 ? { ...s, productionNotes: [s.productionNotes, note].filter(Boolean).join(" ") } : s)) };
+  }
   const researchFacts: NonNullable<EssayResult["researchFacts"]> = [];
   // 각주 번호는 문서 전체에서 한 번만 매긴다 — 단계마다 1번부터 다시 매기면 같은 [1]이 단계마다 다른 출처가 된다
   // (실측 2026-10-31, 사용자 결과물.6: "개요"의 [1]=전자신문, "스토리보드"의 [1]=경향신문. 한 장에 같이 제출하는 글이다).

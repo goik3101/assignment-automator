@@ -1,10 +1,10 @@
 import { generate } from "@/lib/llm";
 import { Type, type Schema } from "@google/genai";
-import { extractSubjectSpec, verifyCandidates, SUBJECT_TYPES, SUBJECT_TYPE_LABEL, type SubjectSpec, type SubjectType } from "@/lib/learning/subject-spec";
+import { extractSubjectSpec, verifyCandidates, selectionEffort, SUBJECT_TYPES, SUBJECT_TYPE_LABEL, type SubjectSpec, type SubjectType } from "@/lib/learning/subject-spec";
 import { needsSubjectSelection } from "@/lib/learning/items";
 import { loadSelectionHistory } from "@/lib/recommendations/recommendation-diversity";
 import { canonicalize, sameEntity } from "./canonical";
-import { selectionCount, MULTI_TYPES } from "./selection-need";
+import { selectionCount, MULTI_TYPES, isPairName } from "./selection-need";
 import { selectFromCandidates, type HistoryEntry, type ScoredCandidate, type SelectionCandidate, type SelectionTier } from "./score";
 import { cleanSubjectName, findStudentTopic, isMediumOnly } from "./student-topic";
 import { DOMESTIC_CONSTRAINT, isDomesticScope } from "./domestic-scope";
@@ -93,7 +93,7 @@ ${instructions ? `[학생 지침]\n${instructions}\n` : ""}
   // 구조화 응답이 가끔 {"candidates":[]}로 비어 온다(과학-06 실측 1/8) — 비었을 때만 한 번 더 부른다(폴백하면 단계마다 대상이 갈린다).
   let parsed: Raw = {};
   for (let i = 0; i < 2 && !(parsed.candidates ?? []).length; i++) {
-    const res = await generate({ label: "selection:candidates", role: "main", prompt, schema: CANDIDATE_SCHEMA });
+    const res = await generate({ label: "selection:candidates", role: "main", effort: selectionEffort(), prompt, schema: CANDIDATE_SCHEMA });
     parsed = JSON.parse(res.text ?? "{}") as Raw;
   }
   const anyType = spec.subject_type === "other" || spec.subject_type === "unspecified" || spec.subject_type === "concept";
@@ -102,7 +102,9 @@ ${instructions ? `[학생 지침]\n${instructions}\n` : ""}
   for (const c of parsed.candidates ?? []) {
     if (!c.name?.trim()) continue;
     if (!anyType && c.candidate_type !== spec.subject_type) continue; // [4] 유형 불일치 제거
-    const canon = canonicalize(c.name, c.canonical_id);
+    // "중국 전체"처럼 붙은 꼬리말은 글에 그대로 옮겨져 어색하다.
+    const bare = c.name.trim().replace(/\s+전체$/, "");
+    const canon = canonicalize(spec.subject_type === "place" ? bare.replace(/\s*\([A-Za-z .'-]+\)$/, "") : bare, c.canonical_id);
     if (seen.has(canon.key)) continue;
     seen.add(canon.key);
     out.push({ name: canon.display, key: canon.key, group: c.group?.trim() || null, fit: Math.min(1, Math.max(0, (c.fit ?? 3) / 5)) });
@@ -175,12 +177,31 @@ export async function selectSubjectForTask(
   const rejected: { name: string; reason: string }[] = [];
   let remaining = candidates;
 
+  // 순위대로 몇 개를 뽑아 **한 번에** 검증한다 — 하나씩 차례로 부르면 대상 둘짜리 과제에서 2~3초가 3~4번 쌓였다. SELECTION_VERIFY_BATCH=1이면 예전.
+  const batchSize = Math.max(1, Number(process.env.SELECTION_VERIFY_BATCH) || 4);
+  const verdicts = new Map<string, Awaited<ReturnType<typeof verifyCandidates>>[number]>();
+  const verify = async (picked: SelectionCandidate, pool: SelectionCandidate[]) => {
+    if (!verdicts.has(picked.key)) {
+      const batch = [picked];
+      let rest = pool.filter((c) => c.key !== picked.key && !verdicts.has(c.key));
+      while (batch.length < batchSize && rest.length > 0) {
+        const s = selectFromCandidates(rest, history, { userId: ctx.userId, scopeKey: ctx.scopeKey, rng: ctx.rng });
+        if (!s) break;
+        batch.push(s.picked);
+        rest = rest.filter((c) => c.key !== s.picked.key);
+      }
+      const results = await verifyCandidates(spec, batch.map((c) => c.name));
+      batch.forEach((c, i) => results[i] && verdicts.set(c.key, results[i]));
+    }
+    return verdicts.get(picked.key)!;
+  };
+
   for (let attempt = 0; attempt < 3 && remaining.length > 0; attempt++) {
     const sel = selectFromCandidates(remaining, history, { userId: ctx.userId, scopeKey: ctx.scopeKey, rng: ctx.rng });
     if (!sel) break;
     const picked: ScoredCandidate = sel.picked;
     if (shouldVerify) {
-      const [v] = await verifyCandidates(spec, [picked.name]);
+      const v = await verify(picked, remaining);
       if (!v.pass) {
         rejected.push({ name: picked.name, reason: v.note || `조건 미충족(${v.actual_type})` });
         remaining = remaining.filter((c) => c.key !== picked.key);
@@ -195,7 +216,7 @@ export async function selectSubjectForTask(
     );
     // 서로 다른 대상 여러 개를 고르라는 안내문이면 첫 대상과 같은 계열·같은 대상을 뺀 후보에서 같은 방식으로 더 고른다.
     // 후보가 이미 "A vs B" 쌍이면(인물 VS 인물 과제) 그 쌍이 대상 둘이다 — 쌍을 또 고르면 네 명이 된다(2026-11-22 역사-05 재실행: 윤동주 vs 백석 / 김대중 vs 노무현).
-    const isPair = /\s(?:vs\.?|VS|대)\s/.test(picked.name);
+    const isPair = isPairName(picked.name, spec.subject_type);
     const want = process.env.MULTI_SUBJECT === "off" || isPair || !MULTI_TYPES.has(spec.subject_type) ? 1 : selectionCount(params.info);
     const additional: { name: string; key: string; group: string | null }[] = [];
     const notUsed = (c: SelectionCandidate, taken: { key: string; group?: string | null }[]) =>
@@ -209,7 +230,7 @@ export async function selectSubjectForTask(
         const s2 = selectFromCandidates(pool, history, { userId: ctx.userId, scopeKey: ctx.scopeKey, rng: ctx.rng });
         if (!s2) break;
         if (shouldVerify) {
-          const [v2] = await verifyCandidates(spec, [s2.picked.name]);
+          const v2 = await verify(s2.picked, pool);
           if (!v2.pass) {
             rejected.push({ name: s2.picked.name, reason: v2.note || `조건 미충족(${v2.actual_type})` });
             pool = pool.filter((c) => c.key !== s2.picked.key);

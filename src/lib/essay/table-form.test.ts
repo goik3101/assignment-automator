@@ -176,3 +176,32 @@ test("교차표의 줄 이름 열은 글이 들어가는 칸이 아니라 칸 �
   assert.equal(axisColumnCount(SCI_TABLE1, SCI_GUIDE), 1);
   assert.equal(axisColumnCount(SCI_TABLE2, SCI_GUIDE), 0);
 });
+
+test("표 칸 문장에 '행은 A / B'가 붙으면 줄 이름을 열에서 떼어 둔다(과학-07), TABLE_ROWS=off면 예전", () => {
+  const g = "표 칸: 탐구 실험 결과 — 탐구 실험 결과표: 실험 / 1 / 2 / 3; 행은 반응한 CaCO₃의 질량(g) / 발생한 CO₂의 질량(g). 결론은 두 질문에 답한다.";
+  assert.deepEqual(tableGroups(g), [{ name: "탐구 실험 결과표", columns: ["실험", "1", "2", "3"], rows: ["반응한 CaCO₃의 질량(g)", "발생한 CO₂의 질량(g)"] }]);
+  assert.match(tableGroupBlock(tableGroups(g)), /줄은 반응한 CaCO₃의 질량\(g\)·발생한 CO₂의 질량\(g\) 2줄/);
+  process.env.TABLE_ROWS = "off";
+  try {
+    assert.equal(tableGroups(g)[0].columns.length, 5);
+  } finally {
+    delete process.env.TABLE_ROWS;
+  }
+});
+
+test("단계 안의 표 줄('표 칸: <단계> — <표 이름>')은 단계 전체를 표로 만들지 않고, 번호 열 표의 항목은 줄 이름이 된다 (과학-07)", () => {
+  const guide = "표 칸: 실험 수행 및 결과 분석 — 실험 결과: 실험 / 1 / 2 / 3; 행 항목은 반응한 CaCO₃의 질량(g), 발생한 CO₂의 질량(g). 표 칸: 실험 수행 및 결과 분석 — 양 계산: 실험 / 1 / 2 / 3.";
+  assert.equal(isTableForm({ label: "실험 수행 및 결과 분석", required_items: ["실험 결과", "양 계산", "느낀 점"] }, guide), false);
+  const own = "표 칸: 사례 분석표 — 구분 / 내용.";
+  assert.equal(isTableForm({ label: "사례 분석표", required_items: ["구분", "내용"] }, own), true);
+  const el = { label: "탐구 실험 결과", required_items: ["실험 기록표", "반응한 CaCO₃의 질량(g)", "발생한 CO₂의 질량(g)"] };
+  const g2 = "1단계 탐구 실험 결과는 실험별 질량을 표에 기록한다. 표 칸: 탐구 실험 결과 — 실험 기록표: 실험 / 1 / 2 / 3";
+  assert.deepEqual(tableColumns(el, g2), ["실험", "1", "2", "3"]);
+  assert.deepEqual(tableRowLabels(el, g2), ["반응한 CaCO₃의 질량(g)", "발생한 CO₂의 질량(g)"]);
+  process.env.TABLE_INNER = "off";
+  try {
+    assert.equal(isTableForm({ label: "실험 수행 및 결과 분석", required_items: ["실험 결과", "양 계산", "느낀 점"] }, guide), true);
+  } finally {
+    delete process.env.TABLE_INNER;
+  }
+});

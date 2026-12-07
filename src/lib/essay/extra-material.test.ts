@@ -25,3 +25,9 @@ test("본론이 없으면 결론 앞, 이미 표나 자리가 있으면 그대�
   assert.equal(ensureExtraMaterialSlot(t).added, false);
   assert.equal(ensureExtraMaterialSlot("글\n[붙일 자료: 그래프]").added, false);
 });
+
+test("제작 참고가 있으면 그 앞에 자리를 둔다 — 뒤에 두면 본문에서 사라진다", () => {
+  const t = ["### 주요 암석", "석회암이다.", "", "### 제작 참고", "사진을 준비한다."].join(String.fromCharCode(10));
+  const r = ensureExtraMaterialSlot(t, "photo");
+  assert.ok(r.content.indexOf("[붙일 자료") < r.content.indexOf("### 제작 참고"), r.content);
+});

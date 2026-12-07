@@ -48,6 +48,11 @@ const REFERENCE = /(^|\.)(wikipedia\.org|wikimedia\.org|namu\.wiki|namuwiki\.com
 const WEAK =
   /(^|\.)(blogspot\.[a-z.]+|tistory\.com|blog\.naver\.com|m\.blog\.naver\.com|cafe\.naver\.com|kin\.naver\.com|brunch\.co\.kr|velog\.io|medium\.com|wordpress\.com|wixsite\.com|youtube\.com|youtu\.be|reddit\.com|tiktok\.com|instagram\.com|facebook\.com|x\.com|twitter\.com|dcinside\.com|ruliweb\.com|fmkorea\.com|theqoo\.net|quora\.com|blog\.daum\.net|cafe\.daum\.net|postype\.com|pages\.dev|netlify\.app|github\.io|vercel\.app|workers\.dev|herokuapp\.com|glitch\.me|allreport\.co\.kr|happycampus\.com|coupang\.com|11st\.co\.kr|gmarket\.co\.kr|auction\.co\.kr|danawa\.com|smartstore\.naver\.com|reportworld\.co\.kr|report\.co\.kr|orbi\.kr|instiz\.net|clien\.net|ppomppu\.co\.kr|inven\.co\.kr|mlbpark\.donga\.com)$/i;
 
+/** 기관 사이트라도 분실물·채용·입찰·휴관 알림은 사실의 근거가 아니다(역사-02: 훈민정음 사실이 "분실물 정보알림" 게시물에 붙었다). */
+export function isBoardNoticeTitle(title: string | undefined): boolean {
+  return /분실물|채용\s*공고|입찰\s*(?:공고|안내)|휴관\s*안내/.test(title ?? "");
+}
+
 export function classifySourceTier(url: string): SourceTier {
   let host = "";
   try {

@@ -49,3 +49,14 @@ test("일반 문장은 그대로, LEAK_CHECK=off면 지우지 않는다", () => 
     delete process.env.LEAK_CHECK;
   }
 });
+
+test("말로 지어낸 출처 괄호와 괄호 발표 시간 줄을 지운다(2026-12-04 사용자 피드백)", () => {
+  const r = stripPromptLeaks("헨델은 런던에서 활동한 작곡가다(출생·사망 연도 관련 자료 참조). 초연은 더블린에서 이루어졌다(초연 연도 및 장소 확인). 자주 연주된다. (메시아 초연 관련 자료)\n경청해 주셔서 감사합니다.\n\n(발표 시간: 약 2분 20초)");
+  assert.doesNotMatch(r.content, /관련 자료|장소 확인|발표 시간/);
+  assert.equal(r.fixed, 4);
+  assert.match(r.content, /작곡가다\. 초연은/);
+});
+test("출처 목록의 제목·표·소제목에 든 괄호는 그대로 둔다", () => {
+  const t = "[4] 수월봉 지질 특성(대한지질학회 관련 자료) — https://x.kr\n- 연구용역 보고서 (인터넷 실명제 관련 자료): https://y.kr\n| 자료다.(관련 자료) |\n### 참고(관련 자료)\n발표 시간: 3분";
+  assert.equal(stripPromptLeaks(t).fixed, 0);
+});
