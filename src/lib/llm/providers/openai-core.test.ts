@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { rejectsTemperature, buildRequestBody, cleanUrl, extractCitations, normalizeResponse, classifyHttpError, checkBody, isReasoningModel, type OpenAiResponse } from "./openai-core.ts";
+import { liveModel, rejectsTemperature, buildRequestBody, cleanUrl, extractCitations, normalizeResponse, classifyHttpError, checkBody, isReasoningModel, type OpenAiResponse } from "./openai-core.ts";
 import { buildSourceList, insertCitationMarkers } from "../../gemini/citations.ts";
 
 const fx = (n: string) => JSON.parse(fs.readFileSync(new URL(`./fixtures/${n}`, import.meta.url), "utf8")) as OpenAiResponse;
@@ -154,4 +154,9 @@ test("gpt-6 계열은 temperature를 보내지 않고 reasoning도 새로 붙이
   assert.equal("reasoning" in luna, false);
   assert.equal(buildRequestBody({ label: "t", role: "main", prompt: "x", temperature: 0 }, "gpt-4.1-mini").temperature, 0);
   assert.deepEqual(["gpt-5-mini", "gpt-6-luna", "gpt-6-sol", "o4-mini", "gpt-4.1-mini"].map(rejectsTemperature), [true, true, true, true, false]);
+});
+
+test("종료된 모델 이름은 대체 모델로 바꾸고, 살아 있는 이름은 그대로", () => {
+  assert.equal(liveModel("gpt-5-mini"), "gpt-6-luna");
+  assert.equal(liveModel("gpt-6-luna"), "gpt-6-luna");
 });

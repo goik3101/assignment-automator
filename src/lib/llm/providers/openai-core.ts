@@ -6,6 +6,16 @@ import { LlmError, type GroundingChunkLike, type GroundingSupportLike, type LlmR
 // ---- 요청 ---------------------------------------------------------------------------------
 
 /** gpt-5 계열·o 시리즈는 추론 모델이라 temperature를 거부하고 reasoning.effort를 쓴다. */
+/**
+ * OpenAI가 종료한 모델 → 대신 부를 모델. 설정(.env·Vercel)에 옛 이름이 남아 있어도 서비스가 죽지 않게 한다.
+ * 왜(2026-12-12): gpt-5-mini가 종료돼(404 model_not_found) MAIN·LITE를 쓰는 원고·계획·질문 생성이 모두 실패했다.
+ */
+const RETIRED_MODELS: Record<string, string> = { "gpt-5-mini": "gpt-6-luna" };
+
+export function liveModel(model: string): string {
+  return RETIRED_MODELS[model] ?? model;
+}
+
 export function isReasoningModel(model: string): boolean {
   return /^(gpt-5|o\d)/.test(model);
 }

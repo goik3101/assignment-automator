@@ -1,7 +1,7 @@
 import { restoreOptional } from "../schema-convert.ts";
 import { LlmError, type LlmProvider, type LlmRequest, type LlmResponse, type ModelRole } from "../types.ts";
 import { currentSourceScope } from "../scope.ts";
-import { buildRequestBody, checkBody, classifyHttpError, normalizeResponse, type OpenAiResponse } from "./openai-core.ts";
+import { liveModel, buildRequestBody, checkBody, classifyHttpError, normalizeResponse, type OpenAiResponse } from "./openai-core.ts";
 
 // OpenAI Responses API 제공자(SDK 없이 fetch로 직접 호출 — 의존성을 늘리지 않는다).
 // API 키는 OPENAI_API_KEY를 쓰고, 마이그레이션 기간에만 예전 이름 OPEN_API_KEY도 읽는다(제거 예정).
@@ -45,12 +45,12 @@ async function post(path: string, body: unknown, ms: number): Promise<{ status: 
 export const openaiProvider: LlmProvider = {
   name: "openai",
   model(role: ModelRole) {
-    const main = process.env.OPENAI_MODEL_MAIN ?? "gpt-5-mini";
-    const lite = process.env.OPENAI_MODEL_LITE ?? "gpt-5-mini";
-    if (role === "write") return process.env.OPENAI_MODEL_WRITE || main;
-    if (role === "analyze") return process.env.OPENAI_MODEL_ANALYZE || lite;
-    if (role === "study") return process.env.OPENAI_MODEL_STUDY || lite;
-    return role === "main" ? main : lite;
+    const main = process.env.OPENAI_MODEL_MAIN ?? "gpt-6-luna";
+    const lite = process.env.OPENAI_MODEL_LITE ?? "gpt-6-luna";
+    if (role === "write") return liveModel(process.env.OPENAI_MODEL_WRITE || main);
+    if (role === "analyze") return liveModel(process.env.OPENAI_MODEL_ANALYZE || lite);
+    if (role === "study") return liveModel(process.env.OPENAI_MODEL_STUDY || lite);
+    return liveModel(role === "main" ? main : lite);
   },
   async generate(req: LlmRequest, model: string): Promise<LlmResponse> {
     const search = !!req.search;
