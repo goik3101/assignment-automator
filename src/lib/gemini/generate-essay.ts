@@ -26,7 +26,7 @@ import {
   sourceEconomyRule,
 } from "./prompts";
 import { findMissingItems, isOrganizedByQuestionNumbers, parseResearchItems } from "@/lib/research/research-items";
-import { isBoardNoticeTitle } from "@/lib/links/source-quality";
+import { isBoardNoticeTitle, readableTitle } from "@/lib/links/source-quality";
 import { buildSourceList, insertCitationMarkers, stripInvalidCitationMarkers, tidyOutputText } from "./citations";
 import { validateSources, getCachedPageText, isPartialPageText } from "@/lib/links/validate-sources";
 import {
@@ -94,7 +94,7 @@ import { wantsExtraMaterial, ensureExtraMaterialSlot, extraMaterialKind } from "
 import { isLetterStep, isPicturePanel, isTooWordy, panelRepairText, stripPanelCitations } from "@/lib/essay/picture-panel";
 import { adminLeakOn, dedupeOn, finalReviewOn, leanWriteOn, evidenceSlotsOn, formRequirementsOn, planCitationsOn, qualityFixesOn, boxLengthOn, rubricCheckOn, sourceRetryOn, stepOrderOn, tableFormOn, unverifiedMarkOn, visualPhotoOn, writerGeneralKnowledgeOn } from "@/lib/essay/quality-flags";
 import { stripPlanCitations } from "@/lib/essay/plan-citations";
-import { blankInventedChatLog, blankSelfCheckMarks, isAiChatRecordLabel, isActionLogLabel, blankOveruseRepairText, countBlanks, findOwnActivitySentences, isOwnRecordStep, ownActivityRepairText, removeOwnActivitySentences } from "@/lib/essay/own-activity";
+import { blankInventedChatLog, blankUseRecords, blankSelfCheckMarks, isAiChatRecordLabel, isActionLogLabel, blankOveruseRepairText, countBlanks, findOwnActivitySentences, isOwnRecordStep, ownActivityRepairText, removeOwnActivitySentences } from "@/lib/essay/own-activity";
 import { findRefusalSentences, refusalRepairText } from "@/lib/essay/refusal";
 import { blockedStepContent, isPlaceholderStep } from "@/lib/essay/placeholder-step";
 import { itemShareNote } from "@/lib/essay/item-share";
@@ -107,6 +107,7 @@ import { allCompoundItemsByStep, compoundItemBlock, compoundRepairText, missingP
 import { labelIsTable, tableSpecs, tableFormBlock, tableGroups, tableGroupBlock, groupsOutsideTables, tableStepLine, tableFormRepairText } from "@/lib/essay/table-form";
 import { stripAdminLeak, isScoringStep } from "@/lib/essay/admin-leak";
 import { leanWritePrompt } from "@/lib/essay/lean-write";
+import { careerBookLine, careerFor, careerWritingBlock } from "@/lib/essay/career";
 import { isInterviewStep, reportLikeAnswers, interviewVoiceRepairText, interviewVoiceOn } from "@/lib/essay/interview-voice";
 import { stripLabelEcho, labelEchoOn, stripHeadingEcho } from "@/lib/essay/label-echo";
 import { looksLikeAskingPermission, JSON_ONLY_REMINDER, researchRetryOn } from "@/lib/essay/research-retry";
@@ -264,7 +265,7 @@ export interface GenerateEssayInput {
    * scopeKey = 같은 수행평가 식별자(cluster_id), history = 테스트용 fixture 이력(없으면 DB에서 읽음).
    */
   selection?: { userId?: string | null; scopeKey?: string | null; history?: HistoryEntry[]; rng?: () => number };
-  /** 설정 탭 개인화 정보 (M4 이후 연동) */
+  /** 설정에 적은 진로·관심 분야(user_settings.interests). 과제가 받을 자리가 없으면 generateEssay가 비운다(essay/career.ts). */
   personalization?: string;
   /** F6 재생성 시 학생이 입력하는 "이번엔 이렇게 고쳐줘" 방향 (9-5) */
   revisionInstructions?: string;
@@ -790,8 +791,10 @@ ${input.previousOutputText}
       // 하한만 있고 예시 답안 분량이 적혀 있으면(writing_guide "총 136단어") 그 분량을 목표로 한다 — 실측(2026-10-22): 하한 120단어·예시 136단어 과제에 194~345단어.
       const example = min > 0 && !max && qualityFixesOn() ? exampleLength(input.coreTaskInfo.writing_guide, unit) : null;
       const exMax = example && example >= min ? Math.round(example * 1.2) : null;
-      const base = min > 0 && max > 0 ? Math.round((min + max) / 2) : example && example >= min ? example : min > 0 ? Math.round(min * 1.15) : Math.round(max * 0.8);
-      const goal = notes ? Math.round(base * 0.8) : base;
+      // 상한만 있으면("200자 이내") 상한 가까이가 목표다. 예전에는 0.8을 두 번 곱해 "200자 이하 — 목표 128자"가 됐다(2026-12-14, 실사용 역사 뉴스).
+      const maxOnly = !(min > 0) && max > 0;
+      const base = min > 0 && max > 0 ? Math.round((min + max) / 2) : example && example >= min ? example : min > 0 ? Math.round(min * 1.15) : Math.round(max * 0.9);
+      const goal = notes && !maxOnly ? Math.round(base * 0.8) : base;
       // 하한만 있는 조건("120단어 이상")은 위로 열려 있어 실측(2026-10-22) 예시 답안 136단어인 과제에 329단어가 나왔다 — 하한~1.4배를 권장 범위로 준다(검사는 여전히 하한만).
       const rangeText =
         min > 0 && max > 0
@@ -803,7 +806,9 @@ ${input.previousOutputText}
               ? `${min}${uw} 이상(되도록 ${min}~${Math.round(min * 1.4)}${uw} — 예시 답안 분량이 있으면 그 분량에 맞출 것)`
               : `${min}${uw} 이상`
             : `${max}${uw} 이하`;
-      return `- "${e.label}" 단계: ${rangeText} — 목표 약 ${goal}${uw}. 반드시 이 범위 안에 들어오게 쓰되, 분량을 채우려고 문장을 늘어놓지 말고 필요한 내용(필수 항목·사실·근거)으로 채울 것.`;
+      // 짧은 글(500자 이하 상한)은 덧붙이는 것이 곧 초과다 — 200자 기사에 "선정 이유" 소제목과 표가 붙어 882자가 됐다.
+      const short = maxOnly && max <= 500 ? " 짧은 글이다 — 안내문이 요구하지 않은 소제목·표·선정 이유를 덧붙이지 말 것." : "";
+      return `- "${e.label}" 단계: ${rangeText} — 목표 약 ${goal}${uw}.${short} 반드시 이 범위 안에 들어오게 쓰되, 분량을 채우려고 문장을 늘어놓지 말고 필요한 내용(필수 항목·사실·근거)으로 채울 것.`;
     });
   const lengthTargetBlock = lengthTargetLines.length ? `\n【분량 — 반드시 지킬 것】\n${lengthTargetLines.join("\n")}\n` : "";
   // 안내문에 분량이 없는 단계는 역할·항목 수로 정한 권장 범위를 준다(length-plan.ts) — 모든 단계에 같은 글자 수를 주지 않고, 부족 여부는 글자 수가 아니라 필수 항목 충족으로 본다.
@@ -1063,8 +1068,8 @@ ${fixes ? writingGuideBlock(guideText) : ""}${defaultLengthBlock}${boxBlock}${fo
 ${(notes?.book ?? input.presetBook) ? `[처방/추천할 책이 이미 정해짐 — 반드시 그대로 따를 것] 책을 언급/추천/처방하는 단계에서는 반드시 다음 책을 그대로 쓸 것: 『${(notes?.book ?? input.presetBook)!.title}』${(notes?.book ?? input.presetBook)!.author ? ` (저자: ${(notes?.book ?? input.presetBook)!.author})` : ""}. 이미 주제 적합성과 추천 다양성을 함께 고려해 선택된 책이니 다른 책으로 바꾸지 말 것.` : ""}
 ${input.avoidanceInstruction ? `[다양성 확보를 위한 회피 지시 — 반드시 반영할 것]\n${input.avoidanceInstruction}` : ""}
 ${input.recentBookGuidance && !input.presetBook ? `\n${input.recentBookGuidance}\n` : ""}
-${input.presetSubject?.additional?.length ? `\n[이미 정해진 다룰 대상 — 반드시 그대로 따를 것] 이 과제에서 다룰 대상은 서로 다른 ${1 + input.presetSubject.additional.length}개로, ${[input.presetSubject.name, ...input.presetSubject.additional].join(", ")}이다(조건 검증과 다양성을 함께 고려해 이미 선정됨). 이름은 이 표기 그대로만 쓰고, **모든 단계에서 이 같은 대상들**을 쓸 것(단계마다 다른 대상으로 바꾸거나 한 대상을 둘로 쪼개 쓰지 말 것). 안내문이 대상마다 따로 쓰라고 하면 위 순서대로 하나씩 맡긴다(예: 첫째 대상은 앞의 것, 둘째 대상은 뒤의 것). confirmed_subject는 첫째 대상이다.\n` : input.presetSubject ? `\n[이미 정해진 다룰 대상 — 반드시 그대로 따를 것] 이 과제에서 다룰 대상은 ${input.presetSubject.name}${input.presetSubject.userSpecified ? " (학생이 직접 지정함)" : " (조건 검증과 다양성을 함께 고려해 이미 선정됨)"}이다. 이 줄의 괄호 설명과 「」·"" 같은 표시는 이 지시문의 것이니 글에 옮겨 적지 말 것. 이름은 이 표기 그대로만 쓰고(다른 음역·표기 금지${englishNameNote}), 대상을 선정한 이유를 쓰는 단계를 포함해 모든 단계를 이 대상 기준으로 쓰고, 다른 대상으로 바꾸거나 다른 후보를 함께 다루지 말 것.${hasCandidateStep(input.coreTaskInfo) ? " 단, 안내문이 후보 여러 개를 먼저 정하라는 단계(예: 후보 3개 선정)가 있으면 그 단계에서만 이 대상을 후보 중 하나로 넣고 나머지 후보도 같은 종류의 실제 대상으로 함께 적은 뒤 최종으로 이 대상을 고른다고 쓴다." : ""} confirmed_subject도 이 대상이다.\n` : input.recentSubjectGuidance && !input.presetBook ? `\n${input.recentSubjectGuidance}\n` : ""}
-${input.personalization ? `[학생 개인화 정보 — 자연스럽게 녹여낼 것]\n${input.personalization}` : ""}
+${input.presetSubject?.additional?.length ? `\n[이미 정해진 다룰 대상 — 반드시 그대로 따를 것] 이 과제에서 다룰 대상은 서로 다른 ${1 + input.presetSubject.additional.length}개로, ${[input.presetSubject.name, ...input.presetSubject.additional].join(", ")}이다(조건 검증과 다양성을 함께 고려해 이미 선정됨). 이름은 이 표기 그대로만 쓰고, **모든 단계에서 이 같은 대상들**을 쓸 것(단계마다 다른 대상으로 바꾸거나 한 대상을 둘로 쪼개 쓰지 말 것). 안내문이 대상마다 따로 쓰라고 하면 위 순서대로 하나씩 맡긴다(예: 첫째 대상은 앞의 것, 둘째 대상은 뒤의 것). confirmed_subject는 첫째 대상이다.\n` : input.presetSubject ? `\n[이미 정해진 다룰 대상 — 반드시 그대로 따를 것] 이 과제에서 다룰 대상은 ${input.presetSubject.name}${input.presetSubject.userSpecified ? " (학생이 직접 지정함)" : " (조건 검증과 다양성을 함께 고려해 이미 선정됨)"}이다. 이 줄의 괄호 설명과 「」·"" 같은 표시는 이 지시문의 것이니 글에 옮겨 적지 말 것. 이름은 이 표기 그대로만 쓰고(다른 음역·표기 금지${englishNameNote}), 모든 단계를 이 대상 기준으로 쓰고(선정 이유는 안내문이 쓰라고 한 곳에만), 다른 대상으로 바꾸거나 다른 후보를 함께 다루지 말 것.${hasCandidateStep(input.coreTaskInfo) ? " 단, 안내문이 후보 여러 개를 먼저 정하라는 단계(예: 후보 3개 선정)가 있으면 그 단계에서만 이 대상을 후보 중 하나로 넣고 나머지 후보도 같은 종류의 실제 대상으로 함께 적은 뒤 최종으로 이 대상을 고른다고 쓴다." : ""} confirmed_subject도 이 대상이다.\n` : input.recentSubjectGuidance && !input.presetBook ? `\n${input.recentSubjectGuidance}\n` : ""}
+${input.personalization ? careerWritingBlock(input.personalization, input.coreTaskInfo) : ""}
 ${input.revisionInstructions ? `[재생성 요청 — 학생이 이전 결과물에 만족하지 못해 다시 요청함. 아래 방향을 반드시 반영해 새로 작성할 것]\n${input.revisionInstructions}` : ""}
 
 작성 규칙:
@@ -1259,7 +1264,7 @@ ${
 - 네가 실존을 확실히 아는 책만 3~5권. 한국 고등학생이 들어 봤거나 학교·공공도서관·대형서점에서 쉽게 볼 수 있는 인지도 있는 책(베스트셀러·스테디셀러·수상작·추천도서)만 내고, 한국어로 출간된 책이어야 한다. 절판·독립출판·무명 책은 내지 마라. 확실하지 않은 책은 넣지 마라(지어낸 책 금지).
 - 후보를 비워 두면 안 된다 — 딱 맞는 책이 떠오르지 않으면 이 고민과 가까운 주제의 널리 알려진 스테디셀러에서라도 3권을 고른다.
 - 같은 저자나 거의 같은 소재로 몰지 말고 서로 다른 각도의 책을 섞는다.
-- 각 후보에 제목, 저자(한국어 표기), 이 주제에 어울리는 이유 한 줄.
+- 각 후보에 제목, 저자(한국어 표기), 이 주제에 어울리는 이유 한 줄.${careerBookLine(input.personalization)}
 `.trim();
   try {
     const res = await generate({ label: "generateEssay:selectBookCandidate:fast", role: "main", prompt, schema: BOOK_CANDIDATES_SCHEMA, effort: "low" });
@@ -1288,7 +1293,7 @@ async function selectBookCandidate(input: GenerateEssayInput): Promise<{ title: 
 
 [과제 주제] ${topic}
 ${input.instructions ? `[학생이 추가로 입력한 지침]\n${input.instructions}` : ""}
-${input.recentBookGuidance ? `\n${input.recentBookGuidance}\n` : ""}
+${input.recentBookGuidance ? `\n${input.recentBookGuidance}\n` : ""}${careerBookLine(input.personalization)}
 
 이 주제/고민에 실제로 어울리는 실존하는 책 후보를 3~5권 제안할 것 — 반드시
 실시간 웹 검색 도구를 최소 한 번 이상 실제로 호출해서 각 후보가 실존하는
@@ -1511,7 +1516,7 @@ ${
   try {
     let res = await generate({
       label: "generateEssay:research",
-      role: "main",
+      role: "research",
       prompt,
       search: { force: true, maxCalls: 2 },
       effort: "low",
@@ -1526,7 +1531,7 @@ ${
       );
       res = await generate({
         label: "generateEssay:research",
-        role: "main",
+        role: "research",
         prompt: `${prompt}\n${JSON_ONLY_REMINDER}`,
         search: { force: true, maxCalls: 2 },
         effort: "low",
@@ -1927,7 +1932,7 @@ ${parallelWriteInstruction(l, labels, l === labels[0], targetOf(l), materialItem
     const byUrl = new Map(urls.map((u, i) => [normalizeUrl(u), checked[i]]));
     validatedSources = mapped.sources.map((src) => {
       const v = byUrl.get(normalizeUrl(src.url));
-      return { n: src.n, title: src.title, url: v?.url ?? src.url, url_valid: v?.url_valid ?? null, tier: isBoardNoticeTitle(src.title) ? ("weak" as const) : v?.tier };
+      return { n: src.n, title: readableTitle(src.title, v?.url ?? src.url), url: v?.url ?? src.url, url_valid: v?.url_valid ?? null, tier: isBoardNoticeTitle(src.title) ? ("weak" as const) : v?.tier };
     });
     annotated = mapped.text;
     preAnnotated = annotated;
@@ -2517,6 +2522,8 @@ async function generateEssayImpl(
   const formOn = formRequirementsOn();
   input = { ...input, coreTaskInfo: withBookBodyItem(withoutOtherAreaNotes(input.coreTaskInfo)) };
   if (formOn) input = { ...input, coreTaskInfo: applyFormRequirements(input.coreTaskInfo) };
+  // 진로는 받을 자리가 있는 과제에서만 남긴다 — 이 뒤의 책·대상 선정과 글쓰기가 모두 이 값을 본다.
+  input = { ...input, personalization: careerFor(input.personalization, input.subject, input.coreTaskInfo) };
   // 신문처럼 "실제로 제출할 산출물" 단계는 조사 자료 형식("### 항목명" 불릿 나열)이 아니라 그 산출물의 형식으로 쓴다 —
   // 분석 단계가 안내문 문장을 required_items로 베껴 sections로 분류해도 여기서 바로잡는다(deliverable.ts).
   const fixes = qualityFixesOn();
@@ -2609,7 +2616,7 @@ async function generateEssayImpl(
   if (!input.previousOutputText && !input.presetBook && !input.presetSubject && input.selection) {
     try {
       subjectSelection = await selectSubjectForTask(
-        { subject: input.subject, info: input.coreTaskInfo, instructions: input.instructions },
+        { subject: input.subject, info: input.coreTaskInfo, instructions: input.instructions, career: input.personalization },
         input.selection
       );
     } catch (err) {
@@ -3671,7 +3678,9 @@ async function generateEssayImpl(
     const pending = checkLengthCompliance(attempt.sections, elements, lengthFloors);
     // 바닥(역할 목표의 절반) 미달도 예산을 무시한다 — 거의 빈 칸은 그 칸 점수를 통째로 잃는다.
     const hardMiss = pending.some((i) => !i.softOnly || i.floorOnly || i.ceilingOnly);
-    const remaining = pending.length > 0 && overBudget("분량 보정", hardMiss ? "critical" : "optional") ? [] : pending;
+    // 하한에 10% 안으로 모자란 것은 AI 보정을 부르지 않는다 — 554자/600자에 보정이 865자→736자로 두 번 돌아 생성이 69초였다(2026-12-14). 화면 경고는 그대로.
+    const worth = pending.filter((i) => !(i.min > 0 && i.actual < i.min && i.actual >= i.min * 0.9 && !i.floorOnly));
+    const remaining = worth.length > 0 && overBudget("분량 보정", hardMiss ? "critical" : "optional") ? [] : worth;
     if (remaining.length > 0) {
       const adjusted = await Promise.all(
         attempt.sections.map(async (sec) => {
@@ -4222,7 +4231,11 @@ async function generateEssayImpl(
     attempt = {
       ...attempt,
       sections: attempt.sections.map((sec) => {
-        if (!isAiChatRecordLabel(sec.label) && !isActionLogLabel(sec.label)) return sec;
+        // "AI 활용 기록" 소제목은 어느 단계에서든 학생이 채운다.
+        if (!isAiChatRecordLabel(sec.label) && !isActionLogLabel(sec.label)) {
+          const u = blankUseRecords(sec.content);
+          return u.blanked > 0 ? { ...sec, content: u.content } : sec;
+        }
         const r = blankInventedChatLog(sec.content);
         if (r.blanked > 0) console.warn(`[generateEssay] AI 대화 기록 ${r.blanked}곳을 학생이 채울 빈칸으로 바꿈 label="${sec.label}"`);
         return r.blanked > 0 ? { ...sec, content: r.content } : sec;
@@ -5483,7 +5496,9 @@ ${sec.content}`.trim(),
  * 분량 보정. 한 번에 목표를 넘겨 반대쪽으로 벗어나면(실측: 1222자 → 1888자, 목표 1350~1650) 그 결과를 바탕으로 한 번 더 반대 방향으로 보정하고,
  * 원래보다 범위에 가까워졌을 때만 쓴다.
  */
-async function adjustSectionLength(content: string, issue: LengthIssue, description: string): Promise<string | null> {
+async function adjustSectionLength(content: string, raw: LengthIssue, description: string): Promise<string | null> {
+  // 상한만 넘은 글을 줄일 때는 상한의 70%를 바닥으로 둔다 — "상한 아래면 통과"라 200자 조건 글을 119자로 깎아 육하원칙이 빠졌다(2026-12-14).
+  const issue = raw.max > 0 && !(raw.min > 0) && raw.actual > raw.max ? { ...raw, min: Math.round(raw.max * 0.7) } : raw;
   const measure = (t: string) => (issue.unit === "words" ? countWords(t) : countChars(t, issue.countsSpaces));
   const distance = (n: number) => (issue.min > 0 && n < issue.min ? issue.min - n : issue.max > 0 && n > issue.max ? n - issue.max : 0);
   const first = await adjustSectionLengthOnce(content, issue, description);
@@ -5523,7 +5538,10 @@ ${content}`.trim(),
   if (!next) return {};
   const orig = new Set(content.match(/\[\d+\]/g) ?? []);
   const nextMarkers = new Set(next.match(/\[\d+\]/g) ?? []);
-  if ([...orig].some((m) => !nextMarkers.has(m)) || [...nextMarkers].some((m) => !orig.has(m))) {
+  // 줄일 때는 문장과 함께 각주가 빠지는 것이 당연하다 — "전부 유지"를 요구해 상한 초과 보정이 각주 있는 글에서 늘 거부됐다(2026-12-14: 200자 조건에 882자가 그대로).
+  const lost = [...orig].filter((m) => !nextMarkers.has(m));
+  const tooMany = shorten ? orig.size > 0 && lost.length === orig.size : lost.length > 0;
+  if (tooMany || [...nextMarkers].some((m) => !orig.has(m))) {
     console.warn(`[generateEssay] 분량 보정 거부(각주 변경) label="${issue.label}"`);
     return {};
   }

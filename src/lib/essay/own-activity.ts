@@ -5,6 +5,8 @@
 // 오탐이 더 해로우니 "학생만 할 수 있는 물리적 행동"의 과거형만 본다 — "확인했다·기록했다·분석했다"처럼 글에서도 자연스러운 말은 넣지 않는다.
 // alias import 없음 — node:test에서 바로 불러올 수 있게.
 
+import { SENTENCE_BREAK } from "./sentences.ts";
+
 /** 학생이 몸으로 해야 하는 일. 이 말이 있고 문장이 과거형으로 끝나면 "했다고 지어낸 것"으로 본다. */
 // "방문자 수"는 학생이 간 것이 아니다 — 낱말 뒤를 보고 가른다(실측: "일평균 방문자 기준이 낮아진" 문장이 날조로 잡혔다).
 // `인쇄`만은 **단독으로 두면 안 된다** — 실측(2026-11-10, 영어 발명품): "구텐베르크 활자 인쇄기는 …
@@ -68,7 +70,7 @@ export function findOwnActivitySentences(content: string): string[] {
   for (const line of content.split("\n")) {
     if (/^\s*(?:#|\|)/.test(line)) continue;
     // 각주가 문장 끝 마침표 뒤에 붙는("…유물이다.[1] 다음 문장") 글에서 문장이 합쳐지지 않게 각주까지 앞 문장으로 본다.
-    for (const sentence of line.split(/(?<=[.!?。](?:\[\d+(?:,\s*\d+)*\])*)\s+/)) {
+    for (const sentence of line.split(SENTENCE_BREAK)) {
       const s = sentence.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim();
       if (s.length >= 8 && isOwnActivitySentence(s)) out.push(s);
     }
@@ -161,8 +163,30 @@ export function isActionLogLabel(label: string): boolean {
   return /(?:행동|활동)\s*(?:기록|일지)|행동일지/.test(label);
 }
 
-export function blankInventedChatLog(content: string): { content: string; blanked: number } {
+/** "AI 활용 기록을 뒷면에 표기" 같은 조건의 소제목 — 무엇을 어떻게 썼는지는 학생만 안다. */
+const USE_RECORD_HEAD = /^\s*#{2,4}\s*(?:(?:AI|인공지능|인터넷|검색)\s*(?:[·및,/]\s*(?:AI|인공지능|인터넷|검색)\s*(?:엔진)?\s*)*)?(?:AI\s*)?(?:활용|이용|사용)\s*(?:기록|내역)\s*$/;
+export const USE_RECORD_BLANK = "[직접 작성: AI·검색 활용 기록 — 사용한 도구, 입력한 질문, 활용 방식]";
+
+/** 지어낸 활용 기록 소제목의 본문을 빈칸으로(2026-12-14 실사용 역사 뉴스: "검색 없이 작성했다, 질문은 …"이라고 지어냈다). */
+export function blankUseRecords(content: string): { content: string; blanked: number } {
+  const lines = content.split("\n");
   let blanked = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (!USE_RECORD_HEAD.test(lines[i])) continue;
+    let end = i + 1;
+    while (end < lines.length && !/^\s*#{1,4}\s/.test(lines[end])) end++;
+    const body = lines.slice(i + 1, end).join("\n").trim();
+    if (!body || /^\[직접\s*작성[^\]]*\]$/.test(body)) continue;
+    lines.splice(i + 1, end - i - 1, "", USE_RECORD_BLANK, "");
+    blanked++;
+  }
+  return { content: lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd(), blanked };
+}
+
+export function blankInventedChatLog(content: string): { content: string; blanked: number } {
+  const record = blankUseRecords(content);
+  content = record.content;
+  let blanked = record.blanked;
   let answerBlankPlaced = false;
   let promptBlankPlaced = false;
   const lines = content.split("\n").map((line) => {
@@ -174,7 +198,7 @@ export function blankInventedChatLog(content: string): { content: string; blanke
         return `[직접 작성: 실제로 입력한 질문]라고 ${verb}`;
       });
     }
-    const parts = line.split(/(?<=[.!?。](?:\[\d+(?:,\s*\d+)*\])*)\s+/);
+    const parts = line.split(SENTENCE_BREAK);
     const kept: string[] = [];
     for (let part of parts) {
       if (CHAT_PROMPT.test(part)) {
@@ -225,7 +249,7 @@ export function blankSelfCheckMarks(content: string, stepText: string): { conten
   });
   if (!blanked) return { content, blanked };
   const out = lines
-    .map((line) => (/^\s*(?:\||#)/.test(line) ? line : line.split(/(?<=[.!?。](?:\[\d+\])*)\s+/).filter((s) => !CLAIMS_MARKED.test(s)).join(" ")))
+    .map((line) => (/^\s*(?:\||#)/.test(line) ? line : line.split(SENTENCE_BREAK).filter((s) => !CLAIMS_MARKED.test(s)).join(" ")))
     .join("\n");
   return { content: out, blanked };
 }

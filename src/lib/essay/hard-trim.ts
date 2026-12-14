@@ -9,6 +9,7 @@
 //  - 가운데 문단 중 **각주가 없거나 적은 문단, 긴 문단**부터 덜어 내되, 덜어 낸 뒤 글에서 각주가 하나도 안 남게 되면 그 문단은 남긴다.
 //  - 본문 문단이 둘 이하이면 덜지 않는다(문단 안을 자르면 문장이 끊긴다).
 
+import { SENTENCE_BREAK } from "./sentences.ts";
 import { submittedLength } from "./submitted-length.ts";
 
 const isBody = (p: string) => !/^\s*(?:#|\||[-*•]\s|\d+[.)]\s|\*\*[^*]+\*\*\s*$)/.test(p.trim()) && p.trim().length > 0;
@@ -57,7 +58,7 @@ export function trimItemSentences(content: string, ceiling: number): { content: 
   // 본문 줄(소제목·빈 줄 제외)마다 문장 목록
   const isBodyLine = (l: string) => l.trim() !== "" && !/^\s*#{1,6}\s/.test(l) && !/^\s*[|>]/.test(l);
   // 영어 이름의 머리글자("J. Arch Getty")·약어("Dr.", "No.")에서 문장을 끊으면 뒤 "문장"만 지워져 글이 "…*The Great Terror*, J."로 끝난다(2026-11-29 영국 A Level 과제).
-  const sentencesOf = (l: string) => l.split(/(?<=[.!?。](?:\[\d+(?:,\s*\d+)*\])*)(?<!\b(?:[A-Z]|Dr|Mr|Mrs|Ms|Prof|St|vs|No|Jr|Sr|Inc|Co)\.)\s+/).filter(Boolean);
+  const sentencesOf = (l: string) => l.split(SENTENCE_BREAK).filter(Boolean);
   const bodies = lines.map((l) => (isBodyLine(l) ? sentencesOf(l) : null));
   const total = () => submittedLength(lines.map((l, i) => (bodies[i] ? bodies[i]!.join(" ") : l)).join("\n"));
   const allText = () => lines.map((l, i) => (bodies[i] ? bodies[i]!.join(" ") : l)).join("\n");

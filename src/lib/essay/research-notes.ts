@@ -2,6 +2,8 @@
 // 문장 속 출처 번호는 모델이 우연히 붙이는 인용이 아니라 사실 번호([F3])를 코드가 URL로 바꾼 것이라 연결이 빠질 수 없다.
 // alias import 없음 — node:test에서 바로 불러올 수 있게.
 
+import { sentenceEnds } from "./sentences.ts";
+
 export interface Fact {
   id: string;
   fact: string;
@@ -370,7 +372,7 @@ export function attachFactMarkers(text: string, facts: Fact[]): { text: string; 
     // 문장 단위(마침표 뒤)로 나눠 각 문장 끝에만 붙인다
     // 소수점을 문장 끝으로 보면 안 된다 — 실측(2026-10-31, 사용자 결과물): "재활용률은 85.[1]49%이다"처럼 숫자 한가운데에 각주가 박혔다.
     // 마침표를 품을 수 있게 게으른 매칭으로 바꾸고, 뒤에 숫자가 오는 마침표(소수점)는 문장 끝으로 보지 않는다.
-    return line.replace(/([^\n]+?[.!?。])(?!\d)(?!\s*\[)/g, (sent: string) => {
+    return line.replace(sentenceEnds(), (sent: string) => {
       if (/\[(?:F\d+|\d+)\]/.test(sent)) return sent;
       const nums = numsOf(sent);
       if (nums.size === 0) return sent;

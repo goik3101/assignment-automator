@@ -3,6 +3,8 @@
 // 뒤쪽은 출처를 붙일 수 없으므로 그 수치를 노트의 값으로 바꾸거나 수치 없는 서술로 고치게 한다 — 지어낸 숫자를 그대로 두지 않는다.
 // alias import 없음 — node:test에서 바로 불러올 수 있게.
 
+import { SENTENCE_BREAK } from "./sentences.ts";
+
 /** 글에서 "출처가 필요한 값"으로 보는 표기. 날짜·분량·쪽수처럼 글 자체를 설명하는 숫자는 뺀다. */
 const FIGURE =
   /(?<![\d.,])(1[0-9]{3}|20[0-9]{2})\s*년|(?<![\d.])\d+(?:\.\d+)?\s*(?:%|퍼센트|㎍|㎎|[μu]g|mg|톤|명|건|배|억|조|만\s*명|개국)|(?<![\d.])\d{1,3}(?:,\d{3})+/;
@@ -34,7 +36,7 @@ function splitSentences(content: string): string[] {
     .split("\n")
     .filter((l) => !/^\s*(?:#|\|)/.test(l))
     // 각주가 마침표 뒤에 붙으면("판결했다.[1] 다음") 공백만으로는 안 나뉜다.
-    .flatMap((l) => l.split(/(?<=[.!?。](?:\[\d+\])*)\s+/))
+    .flatMap((l) => l.split(SENTENCE_BREAK))
     .map((s) => s.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
     .filter(Boolean);
 }

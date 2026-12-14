@@ -12,6 +12,7 @@ import { getCurrentHistoryBySubmission, saveHistory } from "@/lib/histories/save
 import { getServerSupabase } from "@/lib/supabase/server-client";
 import { enforceRegenerationLimit, recordGeneration, LimitExceededError, releaseGeneration } from "@/lib/usage/throttle";
 import { isLimitExempt } from "@/lib/admin/session";
+import { loadCareer } from "@/lib/profile/load-career";
 import type { EssayResult, InsufficientDataResult, PlanResult } from "@/types/task";
 
 // F6/9-5: 재생성. 로그인 사용자만, 하루 1회. 이전 결과(user_histories, submissionId로
@@ -73,6 +74,7 @@ export const POST = routeUsage("regenerate", withUiLangRoute(async function POST
       subject: history.subject,
       coreTaskInfo: history.core_task_info,
       instructions: history.instructions ?? undefined,
+      personalization: await loadCareer(supabase, user.id),
       avoidanceInstruction: avoidanceInstruction ?? undefined,
       revisionInstructions,
       previousOutputText,

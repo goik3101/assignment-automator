@@ -355,18 +355,18 @@ export default function SettingsPanel({ tab, onTab, onClose }: { tab: SettingsTa
     {
       tab: "personal",
       title: t("개인화 정보 (선택)"),
-      keywords: [t("관심사·경험"), t("교과서 출판사"), t("학교 유형")],
+      keywords: [t("진로·관심 분야"), t("교과서 출판사"), t("학교 유형")],
       node: !user ? (
         <p className="px-1 text-sm text-muted">{t("개인화 정보 설정은 로그인 후 이용할 수 있어요.")}</p>
       ) : (
         <Group title={t("개인화 정보 (선택)")}>
-          <Row stacked label={t("관심사·경험")} desc={t("결과물에 자연스럽게 녹아들어요. 학교명은 받지 않습니다.")}>
+          <Row stacked label={t("진로·관심 분야")} desc={t("어울리는 수행평가의 주제 선정과 글에 반영해요. 비워 두면 반영하지 않아요. 학교명은 받지 않습니다.")}>
             <textarea
               value={interests}
               onChange={(e) => setInterests(e.target.value)}
               maxLength={1000}
               rows={3}
-              placeholder={t("예: 축구를 좋아함, 반려동물을 키움")}
+              placeholder={t("예: 간호사가 꿈, 환경 문제에 관심")}
               className={`${fieldCls} py-2.5`}
             />
           </Row>

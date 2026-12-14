@@ -9,6 +9,7 @@ import { selectFromCandidates, type HistoryEntry, type ScoredCandidate, type Sel
 import { cleanSubjectName, findStudentTopic, isMediumOnly } from "./student-topic";
 import { DOMESTIC_CONSTRAINT, isDomesticScope } from "./domestic-scope";
 import { recentConstraint, TEXTBOOK_CONSTRAINT, wantsRecent, wantsTextbookFree } from "./recency";
+import { careerCandidateLine, stripCareerTag } from "@/lib/essay/career";
 import type { CoreTaskInfo } from "@/types/task";
 
 // 자동 선정 공통 흐름(인물·사건·탐구 대상·발표 주제 등 "학생이 고르는 대상"):
@@ -71,7 +72,7 @@ export function isSelectionTask(info: CoreTaskInfo): boolean {
 }
 
 
-async function generateCandidates(spec: SubjectSpec, subject: string, instructions?: string, domestic = false): Promise<SelectionCandidate[]> {
+async function generateCandidates(spec: SubjectSpec, subject: string, instructions?: string, domestic = false, career?: string): Promise<SelectionCandidate[]> {
   const typeLabel = SUBJECT_TYPE_LABEL[spec.subject_type];
   const prompt = `
 고등학생 수행평가에서 학생이 고를 대상의 후보를 ${CANDIDATE_COUNT}개 제안해줘. 최종 선택은 코드가 하니 너는 고르지 말고 후보와 점수만 낸다.
@@ -82,7 +83,7 @@ async function generateCandidates(spec: SubjectSpec, subject: string, instructio
 [대상이 만족해야 하는 조건] ${spec.constraints.join(" / ") || "(별도 조건 없음)"}
 [학생이 나중에 조사할 항목] ${spec.required_fields.join(", ") || "(없음)"}
 [추천하면 안 되는 대상] ${spec.exclusions.join(", ") || "(없음)"}
-${instructions ? `[학생 지침]\n${instructions}\n` : ""}
+${instructions ? `[학생 지침]\n${instructions}\n` : ""}${careerCandidateLine(career)}
 규칙:
 - 후보는 전부 위 종류·조건을 정확히 충족하는 실존 대상이어야 한다. "관련 있어 보인다"는 이유로 넣지 마라.
 - 후보는 모두 한국 고등학생이 교과서·뉴스·학교 도서관 등에서 접했거나, 검색하면 자료가 충분히 나오는 **인지도 있는 대상**이어야 한다(이름을 들어 본 적 없을 법한 무명·마니아 대상은 내지 마라). 그 인지도 있는 대상들 안에서 같은 대표 몇 개에만 몰리지 말고 ${domestic ? "한국 안에서 서로 다른 분야·시기·인물·지역에서" : "서로 다른 분야·시대·지역·성별에서"} 고른다.
@@ -103,7 +104,7 @@ ${instructions ? `[학생 지침]\n${instructions}\n` : ""}
     if (!c.name?.trim()) continue;
     if (!anyType && c.candidate_type !== spec.subject_type) continue; // [4] 유형 불일치 제거
     // "중국 전체"처럼 붙은 꼬리말은 글에 그대로 옮겨져 어색하다.
-    const bare = c.name.trim().replace(/\s+전체$/, "");
+    const bare = (career ? stripCareerTag(c.name) : c.name.trim()).replace(/\s+전체$/, "");
     const canon = canonicalize(spec.subject_type === "place" ? bare.replace(/\s*\([A-Za-z .'-]+\)$/, "") : bare, c.canonical_id);
     if (seen.has(canon.key)) continue;
     seen.add(canon.key);
@@ -117,7 +118,7 @@ ${instructions ? `[학생 지침]\n${instructions}\n` : ""}
  * 학생이 지침에 대상을 명시했으면 그 값을 그대로 반환한다(추천 로직 미실행).
  */
 export async function selectSubjectForTask(
-  params: { subject: string; info: CoreTaskInfo; instructions?: string },
+  params: { subject: string; info: CoreTaskInfo; instructions?: string; career?: string },
   ctx: SubjectSelectionContext = {}
 ): Promise<SelectedSubject | null> {
   if (!isSelectionTask(params.info)) return null;
@@ -166,7 +167,7 @@ export async function selectSubjectForTask(
   if (recent) console.log("[selection] 최신·트렌드 요구 과제 → 후보를 최근 대상으로 제한");
   if (domestic) console.log("[selection] 한국 범위 과제 → 후보를 한국 대상으로 제한");
 
-  const candidates = await generateCandidates(spec, params.subject, params.instructions, domestic);
+  const candidates = await generateCandidates(spec, params.subject, params.instructions, domestic, params.career);
   if (candidates.length === 0) {
     console.warn("[selection] 후보 생성 결과 없음 → 기존 방식(본문 생성이 직접 선정)으로 폴백");
     return null;

@@ -201,9 +201,9 @@ export const shell: Record<string, string> = {
   // 설정: 개인화
   "개인화 정보 설정은 로그인 후 이용할 수 있어요.": "Personalization is available after you sign in.",
   "개인화 정보 (선택)": "Personalization (optional)",
-  "결과물에 자연스럽게 녹아들어요. 학교명은 받지 않습니다.": "It's woven naturally into your results. We don't collect your school name.",
-  "관심사·경험": "Interests and experiences",
-  "예: 축구를 좋아함, 반려동물을 키움": "e.g. Loves soccer, has a pet",
+  "어울리는 수행평가의 주제 선정과 글에 반영해요. 비워 두면 반영하지 않아요. 학교명은 받지 않습니다.": "Used for topic choice and writing on assignments where it fits. Leave it empty to skip. We don't collect your school name.",
+  "진로·관심 분야": "Career goals and interests",
+  "예: 간호사가 꿈, 환경 문제에 관심": "e.g. Want to be a nurse, interested in the environment",
   "교과서 출판사": "Textbook publisher",
   "예: 미래엔, 천재교육": "e.g. Mirae-N, Chunjae Education",
   "학교 유형": "School type",

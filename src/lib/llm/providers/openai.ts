@@ -50,6 +50,8 @@ export const openaiProvider: LlmProvider = {
     if (role === "write") return liveModel(process.env.OPENAI_MODEL_WRITE || main);
     if (role === "analyze") return liveModel(process.env.OPENAI_MODEL_ANALYZE || lite);
     if (role === "study") return liveModel(process.env.OPENAI_MODEL_STUDY || lite);
+    // 검색으로 사실을 모으는 조사는 따로 둔다 — luna는 역사 조사에서 2번 모두 사실 0개였고 nano는 4과제 9~14개(2026-12-14).
+    if (role === "research") return liveModel(process.env.OPENAI_MODEL_RESEARCH || "gpt-5.4-nano");
     return liveModel(role === "main" ? main : lite);
   },
   async generate(req: LlmRequest, model: string): Promise<LlmResponse> {

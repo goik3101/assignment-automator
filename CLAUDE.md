@@ -154,6 +154,7 @@ docs/               planning.md(기획 근거)·essay-pipeline-notes.md·current
 | (12-05) | "기사"만 든 단계 이름은 신문이 아님(머리·특집 기사, 기사문, 기사 작성만) · 문항 단계 안전망은 문항 번호가 이미 단계 이름에 있으면 붙이지 않음 |
 | `ESSAY_REPAIR_WAIT=off` / `NOSEARCH_WRITE=legacy`(12-08, 기본 켜짐) | 필수 보완 결과를 **보완 시작부터** 기다림(예전 계산은 11-17 이후 늘 음수라 부르고 버렸다) / 검색을 강제하지 않는 과제(창작·계산·출제)도 같은 글쓰기 길(write 모델·사진·단계별 지시, 검색 없음). `ESSAY_PROMPT_SCOPE=all`은 이제 과제별로 뺀 지시 줄(역사 서술·계산·영어 어법·실험 안전·챗봇·기사 스크랩)까지 전부 되살림 |
 | `ANALYZE_TABLES=off` / `SELECTION_EFFORT=low` / `SELECTION_VERIFY_BATCH=1`(12-08, 기본 켜짐) | 분석이 학생이 채우는 표를 `tables`(열·줄) 구조로 내고 "표 칸" 줄·항목 정리는 코드가 한다(`analysis-normalize.ts applyNoticeTables`) / 대상 선정 사양·후보·검증을 minimal 추론으로 / 후보 4개를 한 번에 검증(선정 단계 12.5~15.7초 → 7.7~8.0초, 표본 2) |
+| `OPENAI_MODEL_RESEARCH`(12-14) | 검색 조사 전용 모델(기본 gpt-5.4-nano) |
 | `SKIP_CI_CHECK=1`(Vercel 환경변수, 비상구) | 배포 앞 단위 테스트 관문(`scripts/ci-check.mjs`, `vercel.json` buildCommand)을 건너뜀. Node가 22.18 미만이면 자동으로 건너뛰고 로그에 경고 |
 | `TABLE_GROUP=off` / `FURTHER_READING=legacy`(11-29, 기본 켜짐) | 활동지 안의 표를 열 이름 소제목으로 풀지 않고 분석이 "표 칸: <표 이름> — 열 A / B / C"로 적으면 마크다운 표로(분석 프롬프트 두 문장 + `essay/table-form.ts tableGroups`; 항목이 빈 단계 전체 표는 그 열로) / "추가 독서·독서 자료"를 책 과제로 읽지 않음(영어 "wider reading"이 한국 책 후보를 돌렸다) |
 | `EMPTY_ANALYSIS=off`(11-29, 기본 켜짐) | 분석이 결과물을 하나도 못 찾았으면(강의계획서·무관한 사진) `insufficient_data`로 돌려 "안내문에서 충분한 정보를 읽지 못했어요"를 보이고 빈 선택 화면으로 넘기지 않음(걸러낸 결과가 비는 경우는 제외) |
@@ -166,6 +167,7 @@ docs/               planning.md(기획 근거)·essay-pipeline-notes.md·current
 **규칙을 만들거나 고칠 때**
 - 새 규칙은 먼저 `scripts/measure/rule-audit.ts`(비용 0)에 걸려야/걸리면 안 되는 **문구 변형**을 적고 고친다. 안내문을 읽는 규칙은 전부 "낱말이 들어 있나"로 판정하므로 낱말 경계와 문맥을 함께 보고 `audit.ts`로 저장된 분석 전부의 판정을 전·후 비교한다(생성 로그 `[generateEssay] 안내문 규칙:` 한 줄이 실제 걸린 것).
 - **생성·후처리·지시문을 바꾸면 `replay-audit.ts`(비용 0)를 전후로 돌린다**: 저장 분석 전부를 "지시대로 쓴 모범 답안"으로 실제 `generateEssay`에 통과시켜, 뒤 층이 지우는 것·헛보완·지시 모순·사진 없는 "첨부 사진" 지시를 센다. 결함이 뜨면 먼저 가짜 답안(자)이 틀렸는지 본다.
+- **학생 글을 문장으로 자를 때는 `essay/sentences.ts`만 쓴다**(소수점·약자에서 자르지 않는 규칙이 한 곳). 결함 분류·원인은 `docs/defect-taxonomy.md`, 비수기·재개는 `docs/hibernation.md`(`npm run season-check`).
 - 프롬프트 블록을 만들거나 고치면 `prompt-audit.ts`(서로 반대를 말하는 짝 감사). 후처리 단계를 더하면 `postprocess-audit.ts`(멱등성·순서·남은 표시). 단계 과제 유형이 바뀌면 `three-axis-audit.ts`.
 - 규칙은 **분석이 만든 구조가 아니라 안내문 글**(요구사항+작성 기준+단계 설명을 합친 글)을 읽게 쓴다. 구조(단계 수·이름·required_items)는 실행마다 흔들린다 — 읽어야 하면 느슨하게(예 `isEvidenceHeading`의 `/근거|뒷받침/`) 본다. 흔들림은 `analyze-stability.ts`.
 - 규칙이 "이 과제는 이런 모양"을 가정하지 않게, 그 조건이 **단계 하나에 걸리는지 과제 전체에 걸리는지** 먼저 정한다. 블록도 한 단계 것/전체 것을 정한다(`allCompoundItemsByStep`). 개수·분량 조건은 "칸마다"(`CountReq.perItem`)와 "단계 전체"를 가른다.

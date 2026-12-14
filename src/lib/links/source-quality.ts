@@ -46,11 +46,21 @@ const RELIABLE = new RegExp(
 const REFERENCE = /(^|\.)(wikipedia\.org|wikimedia\.org|namu\.wiki|namuwiki\.com|namu\.moe|namu\.la|wikiwand\.com)$/i;
 
 const WEAK =
-  /(^|\.)(blogspot\.[a-z.]+|tistory\.com|blog\.naver\.com|m\.blog\.naver\.com|cafe\.naver\.com|kin\.naver\.com|brunch\.co\.kr|velog\.io|medium\.com|wordpress\.com|wixsite\.com|youtube\.com|youtu\.be|reddit\.com|tiktok\.com|instagram\.com|facebook\.com|x\.com|twitter\.com|dcinside\.com|ruliweb\.com|fmkorea\.com|theqoo\.net|quora\.com|blog\.daum\.net|cafe\.daum\.net|postype\.com|pages\.dev|netlify\.app|github\.io|vercel\.app|workers\.dev|herokuapp\.com|glitch\.me|allreport\.co\.kr|happycampus\.com|coupang\.com|11st\.co\.kr|gmarket\.co\.kr|auction\.co\.kr|danawa\.com|smartstore\.naver\.com|reportworld\.co\.kr|report\.co\.kr|orbi\.kr|instiz\.net|clien\.net|ppomppu\.co\.kr|inven\.co\.kr|mlbpark\.donga\.com)$/i;
+  /(^|\.)(blogspot\.[a-z.]+|tistory\.com|blog\.naver\.com|m\.blog\.naver\.com|cafe\.naver\.com|kin\.naver\.com|brunch\.co\.kr|velog\.io|medium\.com|wordpress\.com|wixsite\.com|youtube\.com|youtu\.be|reddit\.com|tiktok\.com|instagram\.com|facebook\.com|x\.com|twitter\.com|dcinside\.com|ruliweb\.com|fmkorea\.com|theqoo\.net|quora\.com|blog\.daum\.net|cafe\.daum\.net|postype\.com|pages\.dev|netlify\.app|github\.io|vercel\.app|workers\.dev|herokuapp\.com|glitch\.me|allreport\.co\.kr|happycampus\.com|coupang\.com|11st\.co\.kr|gmarket\.co\.kr|auction\.co\.kr|danawa\.com|smartstore\.naver\.com|reportworld\.co\.kr|report\.co\.kr|orbi\.kr|instiz\.net|clien\.net|ppomppu\.co\.kr|inven\.co\.kr|mlbpark\.donga\.com|unvis\.it|12ft\.io|archive\.ph|archive\.today|translate\.goog)$/i;
 
 /** 기관 사이트라도 분실물·채용·입찰·휴관 알림은 사실의 근거가 아니다(역사-02: 훈민정음 사실이 "분실물 정보알림" 게시물에 붙었다). */
 export function isBoardNoticeTitle(title: string | undefined): boolean {
   return /분실물|채용\s*공고|입찰\s*(?:공고|안내)|휴관\s*안내/.test(title ?? "");
+}
+
+/** 파일 속성에서 온 뜻 없는 제목("PowerPoint 프레젠테이션")은 출처 목록에서 사이트 주소로 보인다 — 학생이 무엇인지 알 수 없다. */
+export function readableTitle(title: string, url: string): string {
+  if (!/^\s*(?:PowerPoint\s*프레젠테이션|PowerPoint\s*Presentation|Microsoft\s*(?:Word|PowerPoint)\s*-|untitled|제목\s*없음|슬라이드\s*\d+)/i.test(title)) return title;
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return title;
+  }
 }
 
 export function classifySourceTier(url: string): SourceTier {

@@ -2,6 +2,7 @@ import { Type, type Schema } from "@google/genai";
 import { generateJson } from "@/lib/llm";
 import type { CoreTaskInfo } from "@/types/task";
 import { selectionTargetWord } from "@/lib/selection/selection-need";
+import { careerBookLine, careerCandidateLine, careerFor, stripCareerTag } from "@/lib/essay/career";
 import { isTopicQuestion } from "@/lib/selection/student-topic";
 import {
   bookQuestionOpen,
@@ -128,7 +129,7 @@ async function proposeOptions(label: string, prompt: string): Promise<string[]> 
  * 책을 소개·분석하는 과제의 책 질문 — **AI가 추천 책을 보기로 주고**, 학생은 고르거나 직접 적거나 AI에게 맡긴다.
  * 보기는 "제목 — 저자" 한 줄. 인지도 있는 책만 받고 순서를 섞는다(전국 학생이 같은 순서·같은 책으로 쏠리지 않게).
  */
-async function proposeBookQuestion(params: { subject: string; info: CoreTaskInfo; instructions: string; answers: PreAnswer[] }): Promise<PreQuestion> {
+async function proposeBookQuestion(params: { subject: string; info: CoreTaskInfo; instructions: string; answers: PreAnswer[]; career?: string }): Promise<PreQuestion> {
   const answered = params.answers.map((a) => `- ${a.question} → ${a.answer || (a.state === "later" ? "(나중에)" : "(AI에게 맡김)")}`).join("\n");
   const options = await proposeOptions(
     "questions:bookOptions",
@@ -141,6 +142,7 @@ ${answered}` : "",
       "- 한국 고등학생이 들어 봤거나 학교·공공도서관에서 쉽게 빌릴 수 있는 **인지도 있는 책**만(번역서는 한국어판 제목). 무명·절판·해외 전용 책 금지.",
       "- 안내문이 허용하지 않는 종류(예: 만화책)와 과제 주제에 맞지 않는 책은 넣지 말 것. 서로 다른 갈래·분야로.",
       '- 각 후보는 "제목 — 저자" 한 줄로.',
+      careerBookLine(params.career).trim(),
     ]
       .filter(Boolean)
       .join("\n")
@@ -175,7 +177,7 @@ async function proposeMaterialQuestion(params: { subject: string; info: CoreTask
  * 후보가 모두에게 같으면 전국 학생이 같은 소재로 쏠리므로(이 서비스의 핵심 가치와 충돌) 흔한 것과 덜 알려진 것을 섞고 보기 순서를 섞는다.
  * 되돌리기: QUESTION_TOPIC_OPTIONS=off.
  */
-async function proposeTopicQuestion(params: { subject: string; info: CoreTaskInfo; instructions: string; answers: PreAnswer[] }, word: string): Promise<PreQuestion | null> {
+async function proposeTopicQuestion(params: { subject: string; info: CoreTaskInfo; instructions: string; answers: PreAnswer[]; career?: string }, word: string): Promise<PreQuestion | null> {
   if (process.env.QUESTION_TOPIC_OPTIONS === "off") return null;
   const base = buildTopicQuestion(params.info, params.answers);
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -193,9 +195,10 @@ async function proposeTopicQuestion(params: { subject: string; info: CoreTaskInf
           "- 후보마다 **구체적인 이름**(사건·인물·작품·현상·개념 등)을 넣고 한 줄(60자 이내)로 쓴다. 막연한 분야 이름만 쓰지 말 것.",
           "- 학생들이 가장 많이 고르는 뻔한 후보 2~3개와, 덜 알려졌지만 충분히 쓸 수 있는 후보 2~3개를 섞는다.",
           '- "직접 입력"·"AI가 정해 주세요" 같은 항목은 넣지 말 것.',
+          ...(params.career ? [careerCandidateLine(params.career)] : []),
         ].join("\n"),
       });
-      const q = sanitizeQuestion({ text: base.text, kind: "choice", options: data.options, allow_other: true, decision_key: "task_subject", why: base.why }, params.answers);
+      const q = sanitizeQuestion({ text: base.text, kind: "choice", options: params.career ? data.options.map(stripCareerTag) : data.options, allow_other: true, decision_key: "task_subject", why: base.why }, params.answers);
       if (q && q.options.length >= 3 && isTopicQuestion(q.text)) {
         // 전국 학생에게 같은 순서로 보이지 않게 섞는다.
         const shuffled = [...q.options].sort(() => Math.random() - 0.5);
@@ -214,10 +217,13 @@ export async function nextQuestion(params: {
   instructions: string;
   answers: PreAnswer[];
   mode: AiMode;
+  /** 설정에 적은 진로·관심 분야 — 주제·책 보기 후보에만 반영한다. */
+  career?: string;
 }): Promise<{ question: PreQuestion | null; remaining: number }> {
   const cap = QUESTION_CAP[params.mode];
   const left = cap - params.answers.length;
   if (left <= 0) return { question: null, remaining: 0 };
+  params = { ...params, career: careerFor(params.career, params.subject, params.info) };
 
   const answered = params.answers.length
     ? params.answers

@@ -1,0 +1,23 @@
+# 하루 한 번 서비스 상태를 확인한다. 실패하면 GitHub이 저장소 주인에게 메일을 보낸다(비수기에 장애를 모르고 지나가지 않게, docs/hibernation.md).
+name: health
+on:
+  schedule:
+    - cron: "30 0 * * *" # 한국 시간 09:30
+  workflow_dispatch:
+permissions:
+  actions: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 상태 확인
+        run: |
+          body=$(curl -sS --max-time 90 -w '\n%{http_code}' https://assignment-automator.vercel.app/api/health)
+          code=$(echo "$body" | tail -1)
+          echo "$body"
+          test "$code" = "200"
+      - name: 예약이 60일 뒤 꺼지지 않게 다시 켜기
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/health.yml/enable"

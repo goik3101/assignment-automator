@@ -14,6 +14,8 @@
 // 기관이 실제로 **한 일**("헌법재판소는 … 위헌 결정했다")은 근거다. 말하거나 분석한 것만 전하는 동사일 때만 잡는다.
 // alias import 없음 — node:test에서 바로 불러올 수 있게.
 
+import { SENTENCE_BREAK } from "./sentences.ts";
+
 /** 말·분석을 전하는 동사. 기관이 세상에서 한 일(결정했다·발표했다·도입했다·폐지했다)은 일부러 넣지 않았다. */
 const TELLING =
   /(?:설명한다|설명했다|설명하고\s*있다|밝혔다|밝히고\s*있다|분석했다|분석하고\s*있다|다뤘다|다루고\s*있다|소개한다|소개했다|지적했다|제기했다|언급했다|정리했다|평가했다|주장한다|주장했다|전했다|전한다|보도했다|나와\s*있다|나온다|실려\s*있다|적고\s*있다|담고\s*있다|따르면)/;
@@ -61,7 +63,7 @@ function sentences(text: string): string[] {
   return text
     .split("\n")
     .filter((l) => !/^\s*(?:#|\||[-*•]?\s*\S.*:\s*https?:\/\/)/.test(l))
-    .flatMap((l) => l.split(/(?<=[.!?。](?:\[\d+\])*)\s+/))
+    .flatMap((l) => l.split(SENTENCE_BREAK))
     .map((s) => s.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").replace(/\[\d+\]/g, "").trim())
     .filter((s) => s.length >= 12);
 }

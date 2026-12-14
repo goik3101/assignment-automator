@@ -17,6 +17,7 @@ import { assignmentKey, issueTicket, planUseCap, ticketSecret, verifyTicket, con
 import { verifyTurnstile } from "@/lib/turnstile/verify";
 import { isLimitExempt } from "@/lib/admin/session";
 import type { AdministrativeInfo, CoreTaskInfo, SourceRef } from "@/types/task";
+import { loadCareer } from "@/lib/profile/load-career";
 
 // N2: 1차 검색+2차 JSON변환의 2단계 구조라 8~12초 걸릴 가능성이 있다고 예상됨.
 // M1에서 이 경로의 latency_ms를 실측해서, Vercel Hobby(10초 컷)로 충분한지
@@ -99,10 +100,13 @@ export const POST = routeUsage("plan", withUiLangRoute(async function POST(req: 
     // 새 회피 로직을 따로 안 만들고 recommendation-diversity.ts를 재사용.
     const statGuidance = await buildRecommendationGuidance("statistic", { scopeKey: cluster.clusterId });
 
+    const personalization = await loadCareer(supabase, identity.userId);
+
     const result = await withSourceScope(parseSourceScope(sourceScope), () => generatePlan({
       subject,
       coreTaskInfo,
       instructions,
+      personalization,
       avoidanceInstruction: avoidanceInstruction ?? undefined,
       recentStatGuidance: statGuidance?.instructionText,
       fixedSubject,

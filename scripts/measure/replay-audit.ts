@@ -12,6 +12,7 @@ globalThis.fetch = (async () => { throw new Error("replay-audit: 네트워크 �
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
 const only = arg("--only");
 const dump = arg("--dump");
+const career = arg("--career"); // 설정의 진로를 넣고 돌린다(essay/career.ts) — 비우면 예전과 같아야 한다
 const why = arg("--why"); // 결함 종류 이름의 일부 — 안내문마다 첫 사례와 그때의 로그를 찍는다
 const whySeen = new Set<string>();
 
@@ -127,7 +128,7 @@ for (const f of files) {
   try {
     // 실제처럼: 검색을 강제하는 과제는 (빈) 조사 노트를 주고, 아니면 주지 않아 검색 없는 길을 탄다.
     const forced = factSearchReason(core.topic, ...core.requirements, ...core.task_elements.flatMap((e: any) => [e.label, e.description])).search;
-    result = await generateEssay({ subject: j.subject ?? "기타", coreTaskInfo: structuredClone(core), ...(forced ? { researchNotes: { facts: [] } } : {}) } as never);
+    result = await generateEssay({ subject: j.subject ?? "기타", coreTaskInfo: structuredClone(core), personalization: career, ...(forced ? { researchNotes: { facts: [] } } : {}) } as never);
   } catch (e) {
     failed++; hit("실행 오류", key, String(e).slice(0, 160));
   } finally {
@@ -170,6 +171,7 @@ for (const f of files) {
   }
   const sent = current.calls.filter((c) => /:write$|:stepA$/.test(c.label));
   if (sent[0]) sizes.push(sent[0].prompt.length);
+  if (sent[0]?.prompt.includes("[학생의 진로·관심")) hit("(참고) 진로 지시가 붙은 과제", key, "");
   for (const [name, x, y] of PAIRS) if (x.test(sent[0]?.prompt ?? "") && y.test(sent[0]?.prompt ?? "")) hit(`지시문 모순 — ${name}`, key, "");
   if (sent.some((c) => /첨부 사진/.test(c.prompt) && c.images === 0)) hit("첨부 사진을 따르라면서 사진 없음", key, sent[0].label);
   // 지시문: 같은 긴 줄이 두 번

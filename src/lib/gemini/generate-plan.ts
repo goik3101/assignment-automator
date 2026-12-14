@@ -3,6 +3,7 @@ import { generate } from "@/lib/llm";
 import { currentSourceScope } from "@/lib/llm/scope";
 import { isDomesticUrl, keepInScope } from "@/lib/essay/source-scope";
 import { needsFactSearch } from "@/lib/llm/search-policy";
+import { careerFor, careerWritingBlock } from "@/lib/essay/career";
 import { collectUserNumbers, findStatClaimCandidates } from "./stat-claims";
 import {
   ANTI_AI_TONE_RULES,
@@ -259,7 +260,7 @@ ${fixes ? writingGuideBlock(guideText) : ""}${element && formRequirementsOn() ? 
 ${input.instructions ? `[학생이 추가로 입력한 지침]\n${input.instructions}` : ""}
 ${input.avoidanceInstruction ? `[다양성 확보를 위한 회피 지시 — 반드시 반영할 것]\n${input.avoidanceInstruction}` : ""}
 ${input.recentStatGuidance ? `\n${input.recentStatGuidance}\n` : ""}
-${input.personalization ? `[학생 개인화 정보 — 자연스럽게 녹여낼 것]\n${input.personalization}` : ""}
+${input.personalization ? careerWritingBlock(input.personalization, element ? { ...input.coreTaskInfo, task_elements: [element] } : input.coreTaskInfo) : ""}
 ${input.revisionInstructions ? `[재생성 요청 — 학생이 이전 결과물에 만족하지 못해 다시 요청함. 아래 방향을 반드시 반영해 새로 작성할 것]\n${input.revisionInstructions}` : ""}
 
 ${notes ? "" : `필요한 사실(통계, 사례, 원문 정보 등)은 반드시 실시간 검색으로 확인하고,
@@ -411,6 +412,7 @@ export async function generatePlan(
   // 안내문의 개수 조건("8장면")은 필수 항목("장면 1…8")으로 펼친다(생성 시점에만 — form-requirements.ts).
   input = { ...input, coreTaskInfo: withoutOtherAreaNotes(input.coreTaskInfo) };
   if (formRequirementsOn()) input = { ...input, coreTaskInfo: applyFormRequirements(input.coreTaskInfo) };
+  input = { ...input, personalization: careerFor(input.personalization, input.subject, input.coreTaskInfo) };
 
   const wantSearch = needsFactSearch(
     input.coreTaskInfo.topic,

@@ -9,6 +9,7 @@
     "lint": "eslint",
     "test": "node --test \"src/**/*.test.ts\"",
     "check": "node scripts/ci-check.mjs",
+    "season-check": "node scripts/season-check.mjs",
     "measure:scan": "node --import ./scripts/measure/loader/register.mjs scripts/measure/scan.ts"
   },
   "dependencies": {

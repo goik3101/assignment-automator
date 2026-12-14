@@ -154,3 +154,10 @@ test("표 줄 안의 데이터 값 칸은 빈칸 상한에 세지 않고, '데�
     delete process.env.TABLE_BLANKS;
   }
 });
+
+test("AI·검색 활용 기록 소제목의 지어낸 내용은 학생 빈칸으로", () => {
+  const t = ["본문이다.", "", "### 활용 기록", "", "검색 없이 생성형 인공지능으로 작성했다."].join(String.fromCharCode(10));
+  const r = blankInventedChatLog(t);
+  assert.ok(r.content.includes("[직접 작성: AI·검색 활용 기록"), r.content);
+  assert.ok(!r.content.includes("검색 없이"));
+});

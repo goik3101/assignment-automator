@@ -6,6 +6,8 @@
 //   "경찰청 통계와 연도별 범죄 표는 … 살펴볼 근거로 활용한다.[4]" 같은 계획 문장이었다.
 // alias import 없음 — node:test에서 바로 불러올 수 있게.
 
+import { SENTENCE_BREAK } from "./sentences.ts";
+
 /** 근거를 담는 항목인가(소제목 이름 기준). 출처 목록 항목은 아니다. */
 export function isEvidenceHeading(heading: string): boolean {
   return /근거|뒷받침/.test(heading) && !/출처|참고/.test(heading);
@@ -41,7 +43,7 @@ export function findSourceSubjectSentences(content: string): string[] {
   return content
     .split("\n")
     .filter((l) => !/^\s*(?:#|\||[-*•]?\s*\S.*:\s*https?:\/\/)/.test(l))
-    .flatMap((l) => l.split(/(?<=[.!?。](?:\[\d+\])*)\s+/))
+    .flatMap((l) => l.split(SENTENCE_BREAK))
     .map((s) => s.trim())
     .filter((s) => {
       if (s.length < 12) return false;
@@ -101,7 +103,7 @@ export function findUsePlanSentences(sectionText: string): string[] {
   return sectionText
     .split("\n")
     .filter((l) => !/^\s*(?:#|\||[-*•]?\s*\S.*:\s*https?:\/\/)/.test(l))
-    .flatMap((l) => l.split(/(?<=[.!?。](?:\[\d+\])*)\s+/))
+    .flatMap((l) => l.split(SENTENCE_BREAK))
     .map((s) => s.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").replace(/\[\d+\]/g, "").trim())
     .filter((s) => s.length >= 12 && USE_TAIL.test(s) && USE_CONTEXT.test(s));
 }

@@ -6,6 +6,8 @@
 // 아는 사실로 뼈대를 쓰고 본인만 아는 칸만 비워야 한다(own-activity.ts의 빈칸 규칙과 같은 처리).
 // alias import 없음 — node:test에서 바로 불러올 수 있게.
 
+import { SENTENCE_BREAK } from "./sentences.ts";
+
 /** "쓰지 않겠다 / 쓸 수 없다"처럼 글쓰기를 거절하는 종결. */
 // "기재할 수 없다"를 빼 두었다가 실측에서 새어 나갔다(2026-11-09, 사회 평가지 스크랩 칸):
 // "현재 원고에 기사 원문과 제목·날짜·출처가 없어 원문 그대로 기재할 수 없다."가 제출 글에 그대로 들어갔다.
@@ -54,7 +56,7 @@ const sentences = (content: string) =>
     .filter((l) => !/^\s*#/.test(l))
     // 표 칸 안도 학생 글이다 — 표 줄을 통째로 빼던 동안 "수치를 임의로 채우지 않았다"가 비교표에 남았다(사회-01, 2026-12-08).
     .flatMap((l) => (/^\s*\|/.test(l) ? l.split("|") : [l]))
-    .flatMap((l) => l.split(/(?<=[.!?。](?:\[[\d, ]+\])*)\s+/))
+    .flatMap((l) => l.split(SENTENCE_BREAK))
     .map((s) => s.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
     .filter((s) => s.length >= 10);
 

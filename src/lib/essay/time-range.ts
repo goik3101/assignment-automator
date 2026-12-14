@@ -8,6 +8,8 @@
 // 기간이 적히지 않은 과제에서는 아무것도 하지 않는다(국어·과학·영어·사회 안내문에는 이런 조건이 없다).
 // alias import 없음 — node:test에서 바로 불러올 수 있게.
 
+import { SENTENCE_BREAK } from "./sentences.ts";
+
 export interface TimeRange {
   startYear: number;
   endYear: number;
@@ -67,7 +69,7 @@ export function findOutOfRange(content: string, range: TimeRange | null): OutOfR
   const seen = new Set<number>();
   const lines = content.split("\n").filter((l) => !/^\s*(?:#|\||[-*•]?\s*\S.*:\s*https?:\/\/)/.test(l));
   for (const line of lines) {
-    for (const s of line.split(/(?<=[.!?。](?:\[\d+\])*)\s+/)) {
+    for (const s of line.split(SENTENCE_BREAK)) {
       const text = s.replace(/\[\d+\]/g, "").trim();
       if (text.length < 8) continue;
       for (const m of text.matchAll(/(?<![\d.,])(1[6-9]\d{2}|20\d{2})\s*년/g)) {

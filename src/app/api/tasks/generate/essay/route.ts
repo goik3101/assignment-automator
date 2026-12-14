@@ -21,6 +21,7 @@ import { isLimitExempt } from "@/lib/admin/session";
 import type { AdministrativeInfo, CoreTaskInfo } from "@/types/task";
 import { prefetchKey, takePrefetchedResearch, researchPrefetchOn } from "@/lib/essay/research-prefetch";
 import { findStudentTopic } from "@/lib/selection/student-topic";
+import { loadCareer } from "@/lib/profile/load-career";
 
 
 // N1: 목표 3~4초대. 계획서(plan) 경로보다 짧을 것으로 예상하지만, 검색 그라운딩이
@@ -104,10 +105,13 @@ export const POST = routeUsage("essay", withUiLangRoute(async function POST(req:
       : null;
     if (prefetched) console.log(`[essay] 미리 해 둔 조사 사용: 사실 ${prefetched.facts?.length ?? 0}개 — 조사 호출을 건너뛴다`);
 
+    const personalization = await loadCareer(supabase, identity.userId);
+
     const result = await withSourceScope(parseSourceScope(sourceScope), () => generateEssay({
       subject,
       coreTaskInfo,
       instructions,
+      personalization,
       // undefined면 generateEssay가 직접 조사한다(그 구분이 1567~1568줄에 있다).
       ...(prefetched ? { researchNotes: prefetched } : {}),
       ...(noticeImages?.length ? { noticeImages } : {}),
